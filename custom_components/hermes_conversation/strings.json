@@ -1,0 +1,114 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Hermes Agent",
+        "description": "Enter the address of the Hermes gateway API server (API_SERVER_ENABLED=true), e.g. http://192.168.1.10:8642, and its API_SERVER_KEY.",
+        "data": {
+          "url": "API server URL",
+          "api_key": "API key"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconnect to Hermes Agent",
+        "description": "Change the address of the Hermes gateway API server or its API_SERVER_KEY.",
+        "data": {
+          "url": "API server URL",
+          "api_key": "API key"
+        },
+        "data_description": {
+          "api_key": "Leave empty to keep the current key."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Hermes rejected the API key",
+        "description": "Enter the current API_SERVER_KEY for the Hermes gateway at {url}.",
+        "data": {
+          "api_key": "API key"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach the Hermes API server.",
+      "invalid_auth": "Hermes rejected the API key.",
+      "unknown": "Unexpected error."
+    },
+    "abort": {
+      "already_configured": "This Hermes server is already configured.",
+      "reconfigure_successful": "Hermes connection updated.",
+      "reauth_successful": "Hermes API key updated."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Hermes voice options",
+        "data": {
+          "prompt": "Voice instructions",
+          "model": "Model override",
+          "session_key": "Memory session key",
+          "timeout": "Maximum response time",
+          "handoff_after": "Hand-off after",
+          "reset_phrases": "Start-over phrases",
+          "system1_url": "System1 model endpoint",
+          "system1_api_key": "System1 API key",
+          "system1_model": "System1 model name"
+        },
+        "data_description": {
+          "prompt": "Sent to Hermes as per-request instructions. Keep it asking for short, spoken answers.",
+          "model": "Leave empty to use the gateway's default model.",
+          "session_key": "Sent as X-Hermes-Session-Key to scope long-term memory. Leave empty to turn it off.",
+          "timeout": "Give up on a Hermes request after this long.",
+          "handoff_after": "If Hermes hasn't answered within this many seconds (max 29), say it's working on it and announce the answer on the voice device when ready. 0 waits for the answer instead.",
+          "reset_phrases": "Comma-separated phrases that start a fresh Hermes conversation without asking Hermes, e.g. \"start over\". Leave empty to turn this off.",
+          "system1_url": "Optional. A System1 model answers typed questions about text (yes/no, choice, score) in milliseconds instead of generating text, e.g. TypeSafe's Jev. If set, it checks replies that don't end in a question mark for requests like \"tell me when you're ready\" and keeps the microphone open for them. Enter the base URL without /v1, e.g. {openrouter_url} for Jev through OpenRouter or {typesafe_url} for TypeSafe directly. The last sentence of those replies is sent to this server.",
+          "system1_api_key": "Sent as a Bearer token, e.g. an OpenRouter or TypeSafe key. Leave empty to keep the current key; clearing the endpoint removes it.",
+          "system1_model": "Model to ask, e.g. ~typesafe/jev-latest on OpenRouter or jev-latest on TypeSafe. Leave empty if the server picks its own."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "active_agents": {
+        "name": "Active agents"
+      },
+      "disconnected_platforms": {
+        "name": "Disconnected platforms"
+      },
+      "disk_usage": {
+        "name": "Disk usage"
+      },
+      "gateway_state": {
+        "name": "Gateway state"
+      },
+      "version": {
+        "name": "Version"
+      }
+    }
+  },
+  "services": {
+    "ask": {
+      "name": "Ask Hermes",
+      "description": "Sends a message to Hermes Agent and waits for the whole answer, however long the agent takes. Unlike the voice assistant, it doesn't add the spoken-reply instructions.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Hermes gateway",
+          "description": "Which gateway to ask. Only needed when more than one is set up."
+        },
+        "message": {
+          "name": "Message",
+          "description": "What to ask or tell Hermes."
+        },
+        "conversation": {
+          "name": "Conversation",
+          "description": "Name of the Hermes conversation to continue. Leave empty to start a new one; the response includes the name it used."
+        },
+        "instructions": {
+          "name": "Instructions",
+          "description": "Extra instructions for this request, such as how to format the answer."
+        }
+      }
+    }
+  }
+}

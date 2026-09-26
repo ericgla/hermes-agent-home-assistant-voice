@@ -1,0 +1,21 @@
+{
+  "domain": "hermes_conversation",
+  "name": "Hermes Agent Conversation",
+  "after_dependencies": [
+    "assist_pipeline",
+    "assist_satellite"
+  ],
+  "codeowners": [
+    "@ericgla"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "conversation"
+  ],
+  "documentation": "https://github.com/ericgla/hermes-agent-home-assistant-voice",
+  "integration_type": "service",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/ericgla/hermes-agent-home-assistant-voice/issues",
+  "requirements": [],
+  "version": "0.7.0"
+}

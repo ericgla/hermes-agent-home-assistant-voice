@@ -1,0 +1,21 @@
+ask:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: hermes_conversation
+    message:
+      required: true
+      example: "Summarize my unread email in two sentences."
+      selector:
+        text:
+          multiline: true
+    conversation:
+      example: "morning-briefing"
+      selector:
+        text:
+    instructions:
+      example: "Answer in plain text without markdown."
+      selector:
+        text:
+          multiline: true
