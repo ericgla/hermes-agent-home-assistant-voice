@@ -288,8 +288,6 @@ Agent device:
 | Problem | On when one of Hermes's own readiness checks fails. The `failing_checks` attribute says which ones and why |
 | Active agents | How many agent turns are running right now |
 | Disconnected platforms | How many of Hermes's chat platforms (Telegram, Discord and so on) aren't connected. Each one's error is an attribute |
-| Disk usage | How full the disk under Hermes's data directory is |
-| Gateway state | What the gateway reports about itself, such as `running` |
 | Version | The Hermes Agent version |
 
 Gateways too old to have `/health/detailed` only report connectivity and version.

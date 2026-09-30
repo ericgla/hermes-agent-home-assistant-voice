@@ -16,8 +16,6 @@ CONNECTIVITY = "binary_sensor.hermes_agent_connectivity"
 PROBLEM = "binary_sensor.hermes_agent_problem"
 ACTIVE_AGENTS = "sensor.hermes_agent_active_agents"
 DISCONNECTED = "sensor.hermes_agent_disconnected_platforms"
-DISK = "sensor.hermes_agent_disk_usage"
-GATEWAY_STATE = "sensor.hermes_agent_gateway_state"
 VERSION = "sensor.hermes_agent_version"
 
 
@@ -47,9 +45,6 @@ async def test_sensors_read_health_report(
     assert problem.attributes["failing_checks"] == {}
 
     assert hass.states.get(ACTIVE_AGENTS).state == "2"
-    assert hass.states.get(DISK).state == "58.1"
-    assert hass.states.get(DISK).attributes["unit_of_measurement"] == "%"
-    assert hass.states.get(GATEWAY_STATE).state == "running"
     assert hass.states.get(VERSION).state == "0.21.5"
 
     disconnected = hass.states.get(DISCONNECTED)
@@ -121,7 +116,7 @@ async def test_older_gateway_falls_back_to_basic_health(
     assert hass.states.get(CONNECTIVITY).state == STATE_ON
     assert hass.states.get(PROBLEM).state == STATE_OFF
     assert hass.states.get(VERSION).state == "0.19.0"
-    for entity_id in (ACTIVE_AGENTS, DISCONNECTED, DISK, GATEWAY_STATE):
+    for entity_id in (ACTIVE_AGENTS, DISCONNECTED):
         assert hass.states.get(entity_id).state == STATE_UNKNOWN
 
 
@@ -145,5 +140,5 @@ async def test_malformed_report_leaves_sensors_unknown(
     await _setup(hass, mock_entry, aioclient_mock, json=report)
 
     assert hass.states.get(CONNECTIVITY).state == STATE_ON
-    for entity_id in (PROBLEM, ACTIVE_AGENTS, DISCONNECTED, DISK, GATEWAY_STATE, VERSION):
+    for entity_id in (PROBLEM, ACTIVE_AGENTS, DISCONNECTED, VERSION):
         assert hass.states.get(entity_id).state == STATE_UNKNOWN

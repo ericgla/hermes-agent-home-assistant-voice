@@ -15,10 +15,11 @@ from homeassistant.components.media_player import MediaPlayerEntityFeature
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
+    EVENT_STATE_CHANGED,
     MATCH_ALL,
     STATE_UNAVAILABLE,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
     area_registry as ar,
@@ -86,6 +87,10 @@ async def async_setup_entry(
     async_add_entities([HermesConversationEntity(entry, system1)])
 
 
+def _is_satellite_event(data: EventStateChangedData) -> bool:
+    return data["entity_id"].startswith("assist_satellite.")
+
+
 def _speakable(text: str) -> str:
     """Strip markdown so it is not spoken literally."""
     text = _MD_LINK.sub(r"\1", text)
@@ -115,6 +120,8 @@ class HermesConversationEntity(
         self._follow_ups: dict[str, tuple[str, str]] = {}
         # HA conversation_id -> Hermes conversation name, when not the default.
         self._linked: OrderedDict[str, str] = OrderedDict()
+        # Satellite entity_id -> monotonic time of its last state change, for timing logs.
+        self._satellite_changed: dict[str, float] = {}
 
     @property
     def supported_languages(self) -> list[str] | Literal["*"]:
@@ -125,6 +132,39 @@ class HermesConversationEntity(
         """Register as an agent when added."""
         await super().async_added_to_hass()
         conversation.async_set_agent(self.hass, self.entry, self)
+        self.async_on_remove(
+            self.hass.bus.async_listen(
+                EVENT_STATE_CHANGED,
+                self._log_satellite_state,
+                event_filter=_is_satellite_event,
+            )
+        )
+
+    @callback
+    def _log_satellite_state(self, event: Event[EventStateChangedData]) -> None:
+        """Log voice pipeline stages as the satellite moves through them.
+
+        Speech-to-text and text-to-speech run inside Home Assistant's Assist
+        pipeline, not here. A satellite's state shows where it is:
+        listening (mic open, speech-to-text running), processing (speech-to-text
+        done, waiting on the agent), responding (text-to-speech playing), idle.
+        """
+        if not _LOGGER.isEnabledFor(logging.DEBUG):
+            return
+        now = time.monotonic()
+        entity_id = event.data["entity_id"]
+        old, new = event.data["old_state"], event.data["new_state"]
+        previous = self._satellite_changed.get(entity_id)
+        self._satellite_changed[entity_id] = now
+        _LOGGER.debug(
+            "[timing] %s: %s -> %s%s",
+            entity_id,
+            old.state if old else None,
+            new.state if new else None,
+            f" (after {now - previous:.2f} s in {old.state})"
+            if previous is not None and old
+            else "",
+        )
 
     async def async_will_remove_from_hass(self) -> None:
         """Unregister the agent when removed."""
@@ -266,6 +306,16 @@ class HermesConversationEntity(
         answered within the hand-off window, tell the user it is working, keep
         the request running, and announce the answer on the satellite later.
         """
+        turn_started = time.monotonic()
+        _LOGGER.debug(
+            "[timing] Assist handed over text (speech-to-text finished) %r: "
+            "conversation=%s satellite=%s device=%s language=%s",
+            user_input.text,
+            chat_log.conversation_id,
+            user_input.satellite_id,
+            user_input.device_id,
+            user_input.language,
+        )
         options = self.entry.options
         reset_phrases = options.get(CONF_RESET_PHRASES, DEFAULT_RESET_PHRASES)
         if _is_reset(user_input.text, reset_phrases):
@@ -275,15 +325,25 @@ class HermesConversationEntity(
             self._link(
                 conversation_id, f"homeassistant-{conversation_id}-{ulid_now()}"
             )
+            _LOGGER.debug("[timing] Reset phrase handled locally, no request to Hermes")
             return self._reply(user_input, chat_log, RESET_MESSAGE)
 
         hermes_conversation, resumed = self._hermes_conversation(user_input, chat_log)
+        instructions = self._build_instructions(user_input, resumed=resumed)
+        _LOGGER.debug(
+            "[timing] Local preparation done in %.3f s; handing %s to Hermes "
+            "(resumed=%s, %d instruction chars)",
+            time.monotonic() - turn_started,
+            hermes_conversation,
+            resumed,
+            len(instructions),
+        )
 
         request = self.hass.async_create_background_task(
             self.entry.runtime_data.client.async_respond(
                 user_input.text,
                 conversation=hermes_conversation,
-                instructions=self._build_instructions(user_input, resumed=resumed),
+                instructions=instructions,
                 model=options.get(CONF_MODEL) or None,
                 session_key=options.get(CONF_SESSION_KEY) or None,
                 timeout=float(options.get(CONF_TIMEOUT, DEFAULT_TIMEOUT)),
@@ -315,10 +375,24 @@ class HermesConversationEntity(
             raise
         except HermesError as err:
             return self._error(user_input, chat_log, self._failure_message(err))
+        answered = time.monotonic()
+        _LOGGER.debug(
+            "[timing] Hermes answered %s in %.2f s (%d chars)",
+            hermes_conversation,
+            answered - started,
+            len(reply),
+        )
         result = self._reply(user_input, chat_log, reply)
         # The chat log only looks for a trailing question mark.
         result.continue_conversation = await self._async_needs_follow_up(
             result.response.speech["plain"]["speech"], user_input.language
+        )
+        _LOGGER.debug(
+            "[timing] Returning reply to Assist for text-to-speech: follow-up check "
+            "%.3f s, continue_conversation=%s, %.2f s since text arrived",
+            time.monotonic() - answered,
+            result.continue_conversation,
+            time.monotonic() - turn_started,
         )
         return result
 

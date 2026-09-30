@@ -11,12 +11,12 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import PERCENTAGE, EntityCategory
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import HermesConfigEntry
-from .entity import HermesHealthEntity, health_checks, platform_states
+from .entity import HermesHealthEntity, platform_states
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -60,22 +60,6 @@ SENSORS = (
             len(_disconnected(data)) if isinstance(data.get("platforms"), dict) else None
         ),
         attrs_fn=_disconnected,
-    ),
-    HermesSensorDescription(
-        key="disk_usage",
-        translation_key="disk_usage",
-        native_unit_of_measurement=PERCENTAGE,
-        state_class=SensorStateClass.MEASUREMENT,
-        entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda data: _number(
-            health_checks(data).get("disk", {}).get("used_percent")
-        ),
-    ),
-    HermesSensorDescription(
-        key="gateway_state",
-        translation_key="gateway_state",
-        entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=lambda data: _text(data.get("gateway_state")),
     ),
     HermesSensorDescription(
         key="version",

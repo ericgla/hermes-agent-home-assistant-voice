@@ -76,12 +76,6 @@
       "disconnected_platforms": {
         "name": "Disconnected platforms"
       },
-      "disk_usage": {
-        "name": "Disk usage"
-      },
-      "gateway_state": {
-        "name": "Gateway state"
-      },
       "version": {
         "name": "Version"
       }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Any
 
 import aiohttp
@@ -108,7 +109,8 @@ class HermesClient:
             payload["instructions"] = instructions
         if model:
             payload["model"] = model
-        _LOGGER.debug("Sending to %s: %r", conversation, text)
+        _LOGGER.debug("[timing] Sending to %s: %r", conversation, text)
+        sent = headers_at = time.monotonic()
 
         try:
             async with self._session.post(
@@ -117,6 +119,12 @@ class HermesClient:
                 headers=self._headers(session_key),
                 timeout=aiohttp.ClientTimeout(total=timeout),
             ) as resp:
+                headers_at = time.monotonic()
+                _LOGGER.debug(
+                    "[timing] Hermes responded with HTTP %s after %.2f s",
+                    resp.status,
+                    headers_at - sent,
+                )
                 if resp.status in (401, 403):
                     raise HermesAuthError("Invalid API_SERVER_KEY")
                 try:
@@ -133,7 +141,13 @@ class HermesClient:
             raise HermesConnectionError(str(err) or type(err).__name__) from err
 
         reply = extract_output_text(data)
-        _LOGGER.debug("Reply in %s: %r", conversation, reply)
+        _LOGGER.debug(
+            "[timing] Hermes reply body read in %.2f s, %.2f s total, in %s: %r",
+            time.monotonic() - headers_at,
+            time.monotonic() - sent,
+            conversation,
+            reply,
+        )
         return reply
 
 
