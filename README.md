@@ -133,9 +133,6 @@ These are under the integration's **Configure** button.
 | Memory session key | `homeassistant:assist` | Sent as `X-Hermes-Session-Key` to scope long-term memory. Clear it to turn this off |
 | Hand-off after | 15 s (max 29) | If Hermes hasn't answered by then, say "I'm working on that" and read the answer out on the voice device when it's ready. `0` waits instead |
 | Maximum response time | 600 s | Give up on a Hermes request after this long |
-| System1 model endpoint | *(empty)* | Optional model server that spots follow-ups without a question mark (see below) |
-| System1 API key | *(empty)* | Sent as a Bearer token. Hosted models like Jev need one. Leave it blank to keep the current key |
-| System1 model name | *(empty)* | For example `~typesafe/jev-latest` for Jev on OpenRouter. Leave it empty if the server picks its own |
 
 ### Room and music context
 
@@ -151,70 +148,6 @@ As in Home Assistant, a reply ending in a question mark keeps the microphone ope
 default voice instructions ask Hermes to end with a question whenever it needs something
 from you, and not to close by offering to do more. That offer was the most common reason
 the mic stayed open for nothing.
-
-### Why use Jev
-
-Hermes doesn't always ask for things with a question mark. Replies like "Let me know when
-it's mounted," "Tell me which room," or "Say the word and I'll send it" are all waiting for
-an answer, but none of them end in "?". Home Assistant only looks at that last character, so
-the mic closes and you have to say the wake word again just to reply. The default voice
-instructions ask Hermes to phrase these as questions, which fixes most of them but not all.
-
-Catching the rest takes something that understands the sentence, and the check sits in the
-middle of a voice turn, after Hermes has answered and before the speaker starts talking.
-Asking a regular LLM would add a second or more to every reply and give back free text that
-would still need parsing. [Jev](https://typesafe.ai/blog/introducing-system-one-models-and-jev)
-is built for this kind of question. TypeSafe calls it a System One model: instead of writing
-text, it answers a question defined in advance with a calibrated probability, fast. Here
-that's one yes/no answer in about 280 ms for about $0.00001.
-
-#### How it works
-
-When Hermes replies, the integration decides whether to keep the mic open like this:
-
-1. If the reply ends in a question mark, the mic stays open and Jev isn't asked.
-2. Otherwise, if the reply is in English and a System1 endpoint is set, its last sentence is
-   sent to Jev along with one question: "Does this spoken reply from a voice assistant ask
-   the user a question or otherwise wait for the user to answer before it can continue?"
-3. Jev answers with a probability. At 0.9 or higher the mic stays open, below that it closes.
-
-Only the last sentence is sent because that's where a request for your answer goes, and the
-model judges a closing request much more reliably than a whole reply. The bar is high
-because a mic left open by mistake is worse than one that closes: the device keeps listening
-and sends whatever it hears in the room to Hermes.
-
-The same check runs when a slow request finishes after a hand-off. There, Jev's answer
-decides whether the device starts a conversation and listens for your reply, or just reads
-the answer out.
-
-If Jev is slow or down, nothing breaks. Calls are capped at 2 seconds, an endpoint that
-fails is skipped for a minute, and in the meantime only the question mark counts. Replies in
-other languages never go to Jev, since the question was only tuned in English.
-
-#### What it gets you
-
-The improvement is small. I tested it on 469 real Hermes voice replies, labelled by whether
-the user answered within ten minutes. Compared with the question mark alone, Jev caught 7
-more real follow-ups and got 4 wrong, taking accuracy from 79.5% to 80.2%. With the voice
-instructions nudging Hermes toward question marks, there just isn't much left to catch.
-
-At $0.00001 per call, a house with 100 replies a day that don't end in a question mark would
-spend about 3 cents a month. It's off by default. Turn it on if you notice the mic closing
-on replies that were clearly waiting for you.
-
-#### Setting up Jev
-
-Fill in the three System1 options, using the base URL without `/v1`:
-
-| | Through OpenRouter | TypeSafe directly |
-|---|---|---|
-| System1 model endpoint | `https://openrouter.ai/api` | `https://api.typesafe.ai` |
-| System1 API key | an OpenRouter key | a key from console.typesafe.ai/keys |
-| System1 model name | `~typesafe/jev-latest` | `jev-latest` |
-
-Any other server that speaks the `/v1/systemone` protocol works too. Keep in mind that while
-this is on, the last sentence of every English reply that doesn't end in a question mark is
-sent to that provider.
 
 ### Long-running requests
 

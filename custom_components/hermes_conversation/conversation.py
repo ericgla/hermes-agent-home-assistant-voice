@@ -27,7 +27,6 @@ from homeassistant.helpers import (
     entity_registry as er,
     intent,
 )
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.ulid import ulid_now
 
@@ -39,9 +38,6 @@ from .const import (
     CONF_PROMPT,
     CONF_RESET_PHRASES,
     CONF_SESSION_KEY,
-    CONF_SYSTEM1_API_KEY,
-    CONF_SYSTEM1_MODEL,
-    CONF_SYSTEM1_URL,
     CONF_TIMEOUT,
     DEFAULT_HANDOFF,
     DEFAULT_PROMPT,
@@ -52,7 +48,6 @@ from .const import (
     RESET_MESSAGE,
 )
 from .entity import hermes_device_info
-from .system1 import System1Client
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -61,7 +56,7 @@ _MD_LINK = re.compile(r"\[([^\]]+)\]\([^)]+\)")
 _MD_SYMBOLS = re.compile(r"(\*\*|__|\*|`+|^#+\s*|^\s*[-*+]\s+|^>\s*)", re.MULTILINE)
 
 # Endings Home Assistant treats as a question that keeps the mic open
-# (see ChatLog.continue_conversation). A System1 model can only add follow-ups to these.
+# (see ChatLog.continue_conversation).
 _QUESTION_ENDINGS = ("?", ";", "？")
 # HA conversations remembered as linked to a different Hermes conversation.
 _MAX_LINKED = 64
@@ -73,18 +68,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Hermes conversation entity."""
-    options = entry.options
-    system1 = (
-        System1Client(
-            async_get_clientsession(hass),
-            url,
-            api_key=options.get(CONF_SYSTEM1_API_KEY) or None,
-            model=options.get(CONF_SYSTEM1_MODEL) or None,
-        )
-        if (url := options.get(CONF_SYSTEM1_URL))
-        else None
-    )
-    async_add_entities([HermesConversationEntity(entry, system1)])
+    async_add_entities([HermesConversationEntity(entry)])
 
 
 def _is_satellite_event(data: EventStateChangedData) -> bool:
@@ -107,10 +91,9 @@ class HermesConversationEntity(
     _attr_has_entity_name = True
     _attr_name = None
 
-    def __init__(self, entry: HermesConfigEntry, system1: System1Client | None) -> None:
+    def __init__(self, entry: HermesConfigEntry) -> None:
         """Initialize the agent."""
         self.entry = entry
-        self._system1 = system1
         self._attr_unique_id = entry.entry_id
         self._attr_device_info = hermes_device_info(entry)
         # Hermes conversations with a handed-off request still running.
@@ -375,22 +358,20 @@ class HermesConversationEntity(
             raise
         except HermesError as err:
             return self._error(user_input, chat_log, self._failure_message(err))
-        answered = time.monotonic()
         _LOGGER.debug(
             "[timing] Hermes answered %s in %.2f s (%d chars)",
             hermes_conversation,
-            answered - started,
+            time.monotonic() - started,
             len(reply),
         )
         result = self._reply(user_input, chat_log, reply)
         # The chat log only looks for a trailing question mark.
-        result.continue_conversation = await self._async_needs_follow_up(
-            result.response.speech["plain"]["speech"], user_input.language
+        result.continue_conversation = self._needs_follow_up(
+            result.response.speech["plain"]["speech"]
         )
         _LOGGER.debug(
-            "[timing] Returning reply to Assist for text-to-speech: follow-up check "
-            "%.3f s, continue_conversation=%s, %.2f s since text arrived",
-            time.monotonic() - answered,
+            "[timing] Returning reply to Assist for text-to-speech: "
+            "continue_conversation=%s, %.2f s since text arrived",
             result.continue_conversation,
             time.monotonic() - turn_started,
         )
@@ -402,18 +383,10 @@ class HermesConversationEntity(
             self.entry.async_start_reauth(self.hass)
         return _error_message(err)
 
-    async def _async_needs_follow_up(self, text: str, language: str) -> bool:
-        """Whether a reply waits for the user's answer.
-
-        A trailing question mark always does. Otherwise a System1 model, when
-        configured and healthy, catches requests that aren't questions ("Tell
-        me when you're ready"). Its prompt was only tuned for English.
-        """
-        if text.rstrip().endswith(_QUESTION_ENDINGS):
-            return True
-        if self._system1 and language.lower().startswith("en"):
-            return bool(await self._system1.async_needs_follow_up(text))
-        return False
+    @staticmethod
+    def _needs_follow_up(text: str) -> bool:
+        """Whether a reply waits for the user's answer: it ends in a question mark."""
+        return text.rstrip().endswith(_QUESTION_ENDINGS)
 
     def _hand_off(
         self,
@@ -442,7 +415,7 @@ class HermesConversationEntity(
         finally:
             self._background.discard(hermes_conversation)
         await self._async_deliver(
-            user_input.satellite_id, message, hermes_conversation, user_input.language
+            user_input.satellite_id, message, hermes_conversation
         )
 
     async def _async_deliver(
@@ -450,7 +423,6 @@ class HermesConversationEntity(
         satellite_id: str | None,
         message: str,
         hermes_conversation: str,
-        language: str,
     ) -> None:
         """Speak a late answer on the satellite that asked, else notify.
 
@@ -462,7 +434,7 @@ class HermesConversationEntity(
         features = state.attributes.get(ATTR_SUPPORTED_FEATURES, 0) if state else 0
 
         if features & AssistSatelliteEntityFeature.START_CONVERSATION and (
-            await self._async_needs_follow_up(message, language)
+            self._needs_follow_up(message)
         ):
             # Record before calling: the satellite may start listening before
             # the service call returns.

@@ -12,9 +12,6 @@ CONF_TIMEOUT = "timeout"
 CONF_SESSION_KEY = "session_key"
 CONF_HANDOFF = "handoff_after"
 CONF_RESET_PHRASES = "reset_phrases"
-CONF_SYSTEM1_URL = "system1_url"
-CONF_SYSTEM1_API_KEY = "system1_api_key"
-CONF_SYSTEM1_MODEL = "system1_model"
 
 DEFAULT_TIMEOUT = 600
 DEFAULT_HANDOFF = 15

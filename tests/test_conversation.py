@@ -36,9 +36,6 @@ from custom_components.hermes_conversation.const import (
     CONF_PROMPT,
     CONF_RESET_PHRASES,
     CONF_SESSION_KEY,
-    CONF_SYSTEM1_API_KEY,
-    CONF_SYSTEM1_MODEL,
-    CONF_SYSTEM1_URL,
     CONF_TIMEOUT,
     CONF_URL,
     DEFAULT_HANDOFF,
@@ -55,8 +52,6 @@ from .common import (
     HEALTH,
     MODELS,
     RESPONSES,
-    SYSTEM1,
-    SYSTEM1_URL,
     URL,
     hermes_response,
     posts,
@@ -87,7 +82,6 @@ async def test_config_flow_creates_entry(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == {CONF_URL: URL, CONF_API_KEY: "secret"}
     assert result["options"][CONF_PROMPT] == DEFAULT_PROMPT
-    assert CONF_SYSTEM1_URL not in result["options"]
     assert aioclient_mock.mock_calls[0][3]["Authorization"] == "Bearer secret"
 
 
@@ -152,51 +146,12 @@ async def test_reconfigure_bad_key_keeps_entry(
 async def test_options_flow(hass: HomeAssistant, setup_entry: MockConfigEntry) -> None:
     result = await hass.config_entries.options.async_init(setup_entry.entry_id)
     assert result["type"] is FlowResultType.FORM
-    # Translations can't contain URLs, so the examples come in as placeholders.
-    assert result["description_placeholders"]["openrouter_url"] == "https://openrouter.ai/api"
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         {CONF_PROMPT: "Be brief.", CONF_MODEL: "claude-sonnet-5", CONF_TIMEOUT: 60},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_entry.options[CONF_MODEL] == "claude-sonnet-5"
-
-
-async def test_saving_options_reloads_entry(
-    hass: HomeAssistant, setup_entry: MockConfigEntry, aioclient_mock: AiohttpClientMocker
-) -> None:
-    """Options like the System1 endpoint only take effect after a reload."""
-    result = await hass.config_entries.options.async_init(setup_entry.entry_id)
-    await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_TIMEOUT: 60, CONF_SYSTEM1_URL: SYSTEM1_URL}
-    )
-    await hass.async_block_till_done()
-
-    aioclient_mock.post(RESPONSES, json=hermes_response("Tell me which room."))
-    aioclient_mock.post(SYSTEM1, json=_system1(0.95))
-    assert (await _converse(hass, "lights on", language="en")).continue_conversation
-
-
-async def test_options_flow_suggests_system1_url_only_when_set(
-    hass: HomeAssistant, setup_entry: MockConfigEntry
-) -> None:
-    """A cleared System1 endpoint must not come back as the default."""
-    hass.config_entries.async_update_entry(
-        setup_entry, options={**setup_entry.options, CONF_SYSTEM1_URL: SYSTEM1_URL}
-    )
-    await hass.async_block_till_done()
-    result = await hass.config_entries.options.async_init(setup_entry.entry_id)
-    field = next(k for k in result["data_schema"].schema if k == CONF_SYSTEM1_URL)
-    assert field.description == {"suggested_value": SYSTEM1_URL}
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_TIMEOUT: 60}
-    )
-    await hass.async_block_till_done()
-    assert CONF_SYSTEM1_URL not in setup_entry.options
-    result = await hass.config_entries.options.async_init(setup_entry.entry_id)
-    field = next(k for k in result["data_schema"].schema if k == CONF_SYSTEM1_URL)
-    assert field.description == {"suggested_value": None}
 
 
 async def test_options_flow_cleared_fields_stay_off(
@@ -223,29 +178,6 @@ async def test_options_flow_cleared_fields_stay_off(
     assert body["input"] == "start over"
     assert "X-Hermes-Session-Key" not in headers
 
-
-async def test_options_flow_keeps_system1_key_unless_endpoint_cleared(
-    hass: HomeAssistant, setup_entry: MockConfigEntry
-) -> None:
-    async def configure(user_input):
-        result = await hass.config_entries.options.async_init(setup_entry.entry_id)
-        # The key is never sent back to the browser.
-        field = next(k for k in result["data_schema"].schema if k == CONF_SYSTEM1_API_KEY)
-        assert field.description is None
-        await hass.config_entries.options.async_configure(
-            result["flow_id"], {CONF_TIMEOUT: 60, **user_input}
-        )
-        await hass.async_block_till_done()
-
-    endpoint = {CONF_SYSTEM1_URL: "https://api.typesafe.ai", CONF_SYSTEM1_MODEL: "jev-latest"}
-    await configure({**endpoint, CONF_SYSTEM1_API_KEY: "ts-key"})
-    assert setup_entry.options[CONF_SYSTEM1_API_KEY] == "ts-key"
-
-    await configure(endpoint)
-    assert setup_entry.options[CONF_SYSTEM1_API_KEY] == "ts-key"
-
-    await configure({CONF_SYSTEM1_MODEL: "jev-latest"})
-    assert CONF_SYSTEM1_API_KEY not in setup_entry.options
 
 
 # --- setup ----------------------------------------------------------------
@@ -900,223 +832,3 @@ async def test_instructions_without_music_player(
     instructions = posts(aioclient_mock)[0][2]["instructions"]
     assert 'voice device "Garage Voice" in the Garage' in instructions
     assert "For music" not in instructions
-
-
-# --- System1 follow-up classifier -----------------------------------------
-
-
-def _system1(probability: float) -> dict:
-    return {
-        "model": "laya-rl-agent",
-        "answers": {"follow_up": {"type": "noul", "noul": probability}},
-    }
-
-
-def _system1_posts(aioclient_mock: AiohttpClientMocker) -> list[tuple]:
-    return [c for c in posts(aioclient_mock) if str(c[1]) == SYSTEM1]
-
-
-@pytest.fixture
-async def system1_entry(
-    hass: HomeAssistant, setup_entry: MockConfigEntry
-) -> MockConfigEntry:
-    hass.config_entries.async_update_entry(
-        setup_entry, options={**setup_entry.options, CONF_SYSTEM1_URL: SYSTEM1_URL + "/"}
-    )
-    # The System1 client is built at setup; saving the options form reloads.
-    await hass.config_entries.async_reload(setup_entry.entry_id)
-    await hass.async_block_till_done()
-    return setup_entry
-
-
-async def test_system1_keeps_mic_open_for_request_without_question_mark(
-    hass: HomeAssistant, system1_entry: MockConfigEntry, aioclient_mock: AiohttpClientMocker
-) -> None:
-    reply = "Let me know when you're ready and tell me what you want to do next."
-    aioclient_mock.post(RESPONSES, json=hermes_response(f"The recipe is loaded. {reply}"))
-    aioclient_mock.post(SYSTEM1, json=_system1(0.95))
-
-    result = await _converse(hass, "load the recipe", language="en")
-
-    assert result.continue_conversation is True
-    (_, _, body, headers), = _system1_posts(aioclient_mock)
-    # Only the last sentence is classified.
-    assert body["state"] == {"voice_assistant_reply": reply}
-    assert body["questions"]["follow_up"]["type"] == "noul"
-    assert "model" not in body
-    assert "Authorization" not in (headers or {})
-
-
-async def test_system1_sends_key_and_model(
-    hass: HomeAssistant, system1_entry: MockConfigEntry, aioclient_mock: AiohttpClientMocker
-) -> None:
-    hass.config_entries.async_update_entry(
-        system1_entry,
-        options={
-            **system1_entry.options,
-            CONF_SYSTEM1_API_KEY: "ts-key",
-            CONF_SYSTEM1_MODEL: "jev-latest",
-        },
-    )
-    await hass.config_entries.async_reload(system1_entry.entry_id)
-    await hass.async_block_till_done()
-    aioclient_mock.post(RESPONSES, json=hermes_response("Tell me which room."))
-    aioclient_mock.post(SYSTEM1, json=_system1(0.95))
-
-    assert (await _converse(hass, "lights on")).continue_conversation is True
-    (_, _, body, headers), = _system1_posts(aioclient_mock)
-    assert body["model"] == "jev-latest"
-    assert headers["Authorization"] == "Bearer ts-key"
-
-
-async def test_system1_needs_high_confidence(
-    hass: HomeAssistant, system1_entry: MockConfigEntry, aioclient_mock: AiohttpClientMocker
-) -> None:
-    aioclient_mock.post(RESPONSES, json=hermes_response("The lights are off."))
-    aioclient_mock.post(SYSTEM1, json=_system1(0.85))
-    assert (await _converse(hass, "lights off")).continue_conversation is False
-
-
-QUESTIONS = [
-    "Which room?",
-    "Which room?  \n",
-    "**Which room?**",
-    "Ποιο δωμάτιο;",  # Greek question mark
-    "哪个房间？",  # full-width question mark
-]
-
-
-@pytest.mark.parametrize("reply", QUESTIONS)
-async def test_question_mark_does_not_ask_system1(
-    hass: HomeAssistant,
-    system1_entry: MockConfigEntry,
-    aioclient_mock: AiohttpClientMocker,
-    reply: str,
-) -> None:
-    aioclient_mock.post(RESPONSES, json=hermes_response(reply))
-    aioclient_mock.post(SYSTEM1, json=_system1(0.0))
-    assert (await _converse(hass, "lights on")).continue_conversation is True
-    assert _system1_posts(aioclient_mock) == []
-
-
-@pytest.mark.parametrize("reply", QUESTIONS)
-async def test_late_question_mark_does_not_ask_system1(
-    hass: HomeAssistant,
-    system1_entry: MockConfigEntry,
-    aioclient_mock: AiohttpClientMocker,
-    conversation_satellite,
-    reply: str,
-) -> None:
-    hass.config_entries.async_update_entry(
-        system1_entry, options={**system1_entry.options, CONF_HANDOFF: 0.05}
-    )
-    await hass.async_block_till_done()
-    aioclient_mock.post(SYSTEM1, json=_system1(0.0))
-    await _hand_off_question(hass, aioclient_mock, reply)
-    assert len(conversation_satellite["start_conversation"]) == 1
-    assert conversation_satellite["announce"] == []
-    assert _system1_posts(aioclient_mock) == []
-
-
-@pytest.mark.parametrize(
-    "mock_kwargs",
-    [
-        {"status": 500},
-        {"exc": asyncio.TimeoutError()},
-        {"json": {"detail": "Not Found"}},
-        {"text": "not json"},
-    ],
-)
-async def test_unhealthy_system1_falls_back_to_question_mark(
-    hass: HomeAssistant,
-    system1_entry: MockConfigEntry,
-    aioclient_mock: AiohttpClientMocker,
-    mock_kwargs,
-) -> None:
-    aioclient_mock.post(RESPONSES, json=hermes_response("Tell me which room."))
-    aioclient_mock.post(SYSTEM1, **mock_kwargs)
-    assert (await _converse(hass, "lights on")).continue_conversation is False
-    assert len(_system1_posts(aioclient_mock)) == 1
-
-    # The endpoint is skipped for a while rather than retried on every turn.
-    aioclient_mock.clear_requests()
-    aioclient_mock.post(RESPONSES, json=hermes_response("Tell me which room."))
-    aioclient_mock.post(SYSTEM1, json=_system1(0.9))
-    assert (await _converse(hass, "lights on")).continue_conversation is False
-    assert _system1_posts(aioclient_mock) == []
-
-
-async def test_system1_retried_after_cooldown(
-    hass: HomeAssistant, system1_entry: MockConfigEntry, aioclient_mock: AiohttpClientMocker
-) -> None:
-    aioclient_mock.post(RESPONSES, json=hermes_response("Tell me which room."))
-    aioclient_mock.post(SYSTEM1, status=503)
-    assert (await _converse(hass, "lights on")).continue_conversation is False
-
-    aioclient_mock.clear_requests()
-    # Jumping the clock also makes the health poll run.
-    aioclient_mock.get(HEALTH, json={"status": "ok"})
-    aioclient_mock.post(RESPONSES, json=hermes_response("Tell me which room."))
-    aioclient_mock.post(SYSTEM1, json=_system1(0.95))
-    with patch(
-        "custom_components.hermes_conversation.system1.time.monotonic",
-        return_value=10**9,
-    ):
-        assert (await _converse(hass, "lights on")).continue_conversation is True
-
-
-async def test_system1_skipped_for_other_languages(
-    hass: HomeAssistant, system1_entry: MockConfigEntry, aioclient_mock: AiohttpClientMocker
-) -> None:
-    aioclient_mock.post(RESPONSES, json=hermes_response("Sag mir, welches Zimmer."))
-    aioclient_mock.post(SYSTEM1, json=_system1(0.99))
-    result = await _converse(hass, "Licht an", language="de")
-    assert result.continue_conversation is False
-    assert _system1_posts(aioclient_mock) == []
-
-
-async def test_fixed_replies_skip_system1(
-    hass: HomeAssistant, system1_entry: MockConfigEntry, aioclient_mock: AiohttpClientMocker
-) -> None:
-    aioclient_mock.post(SYSTEM1, json=_system1(0.9))
-    result = await _converse(hass, "start over")
-    assert result.response.speech["plain"]["speech"] == RESET_MESSAGE
-    assert result.continue_conversation is False
-    assert _system1_posts(aioclient_mock) == []
-
-
-async def test_system1_late_request_without_question_mark_opens_mic(
-    hass: HomeAssistant,
-    system1_entry: MockConfigEntry,
-    aioclient_mock: AiohttpClientMocker,
-    conversation_satellite,
-) -> None:
-    hass.config_entries.async_update_entry(
-        system1_entry, options={**system1_entry.options, CONF_HANDOFF: 0.05}
-    )
-    await hass.async_block_till_done()
-    aioclient_mock.post(SYSTEM1, json=_system1(0.95))
-    message = "I drafted the email. Tell me if you want any changes."
-    await _hand_off_question(hass, aioclient_mock, message)
-
-    calls = conversation_satellite["start_conversation"]
-    assert len(calls) == 1
-    assert calls[0].data["start_message"] == message
-    assert conversation_satellite["announce"] == []
-
-
-async def test_system1_late_question_is_announced_when_not_a_follow_up(
-    hass: HomeAssistant,
-    system1_entry: MockConfigEntry,
-    aioclient_mock: AiohttpClientMocker,
-    conversation_satellite,
-) -> None:
-    hass.config_entries.async_update_entry(
-        system1_entry, options={**system1_entry.options, CONF_HANDOFF: 0.05}
-    )
-    await hass.async_block_till_done()
-    aioclient_mock.post(SYSTEM1, json=_system1(0.05))
-    await _hand_off_question(hass, aioclient_mock, "Guess what? Your package arrived.")
-
-    assert conversation_satellite["start_conversation"] == []
-    assert len(conversation_satellite["announce"]) == 1

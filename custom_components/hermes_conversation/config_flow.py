@@ -33,9 +33,6 @@ from .const import (
     CONF_PROMPT,
     CONF_RESET_PHRASES,
     CONF_SESSION_KEY,
-    CONF_SYSTEM1_API_KEY,
-    CONF_SYSTEM1_MODEL,
-    CONF_SYSTEM1_URL,
     CONF_TIMEOUT,
     CONF_URL,
     DEFAULT_HANDOFF,
@@ -200,14 +197,6 @@ class HermesOptionsFlow(OptionsFlowWithReload):
     ) -> ConfigFlowResult:
         """Manage the options."""
         if user_input is not None:
-            # The System1 key is never shown, so blank keeps the current one;
-            # clearing the endpoint drops it.
-            if not user_input.get(CONF_SYSTEM1_URL):
-                user_input.pop(CONF_SYSTEM1_API_KEY, None)
-            elif not user_input.get(CONF_SYSTEM1_API_KEY) and (
-                key := self.config_entry.options.get(CONF_SYSTEM1_API_KEY)
-            ):
-                user_input[CONF_SYSTEM1_API_KEY] = key
             # The form leaves out fields the user emptied. Store these as
             # empty so they stay off instead of falling back to the defaults.
             for field in (CONF_SESSION_KEY, CONF_RESET_PHRASES):
@@ -243,18 +232,6 @@ class HermesOptionsFlow(OptionsFlowWithReload):
                         )
                     },
                 ): TextSelector(),
-                # Off unless set; experimental (see README).
-                vol.Optional(
-                    CONF_SYSTEM1_URL,
-                    description={"suggested_value": options.get(CONF_SYSTEM1_URL)},
-                ): TextSelector(TextSelectorConfig(type=TextSelectorType.URL)),
-                vol.Optional(CONF_SYSTEM1_API_KEY): TextSelector(
-                    TextSelectorConfig(type=TextSelectorType.PASSWORD)
-                ),
-                vol.Optional(
-                    CONF_SYSTEM1_MODEL,
-                    description={"suggested_value": options.get(CONF_SYSTEM1_MODEL)},
-                ): TextSelector(),
                 vol.Required(
                     CONF_HANDOFF,
                     default=options.get(CONF_HANDOFF, DEFAULT_HANDOFF),
@@ -285,8 +262,4 @@ class HermesOptionsFlow(OptionsFlowWithReload):
         return self.async_show_form(
             step_id="init",
             data_schema=schema,
-            description_placeholders={
-                "openrouter_url": "https://openrouter.ai/api",
-                "typesafe_url": "https://api.typesafe.ai",
-            },
         )

@@ -7,8 +7,6 @@ MODELS = f"{URL}/v1/models"
 RESPONSES = f"{URL}/v1/responses"
 HEALTH = f"{URL}/health/detailed"
 ENTITY_ID = "conversation.hermes_agent"
-SYSTEM1_URL = "http://10.0.1.4:8090"
-SYSTEM1 = f"{SYSTEM1_URL}/v1/systemone"
 
 # Trimmed from a real Hermes 0.21.5 GET /health/detailed.
 HEALTH_REPORT = {
