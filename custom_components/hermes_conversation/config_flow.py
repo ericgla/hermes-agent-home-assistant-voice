@@ -32,12 +32,14 @@ from .const import (
     CONF_MODEL,
     CONF_PROMPT,
     CONF_RESET_PHRASES,
+    CONF_IDLE_RESET,
     CONF_SESSION_KEY,
     CONF_TIMEOUT,
     CONF_URL,
     DEFAULT_HANDOFF,
     DEFAULT_PROMPT,
     DEFAULT_RESET_PHRASES,
+    DEFAULT_IDLE_RESET,
     DEFAULT_SESSION_KEY,
     DEFAULT_TIMEOUT,
     DOMAIN,
@@ -103,6 +105,7 @@ class HermesConfigFlow(ConfigFlow, domain=DOMAIN):
                         CONF_TIMEOUT: DEFAULT_TIMEOUT,
                         CONF_HANDOFF: DEFAULT_HANDOFF,
                         CONF_SESSION_KEY: DEFAULT_SESSION_KEY,
+                        CONF_IDLE_RESET: DEFAULT_IDLE_RESET,
                     },
                 )
 
@@ -232,6 +235,18 @@ class HermesOptionsFlow(OptionsFlowWithReload):
                         )
                     },
                 ): TextSelector(),
+                vol.Required(
+                    CONF_IDLE_RESET,
+                    default=options.get(CONF_IDLE_RESET, DEFAULT_IDLE_RESET),
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=0,
+                        max=1440,
+                        step=1,
+                        unit_of_measurement="min",
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
                 vol.Required(
                     CONF_HANDOFF,
                     default=options.get(CONF_HANDOFF, DEFAULT_HANDOFF),

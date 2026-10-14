@@ -49,7 +49,8 @@
           "session_key": "Memory session key",
           "timeout": "Maximum response time",
           "handoff_after": "Hand-off after",
-          "reset_phrases": "Start-over phrases"
+          "reset_phrases": "Start-over phrases",
+          "idle_reset_minutes": "New session after idle"
         },
         "data_description": {
           "prompt": "Sent to Hermes as per-request instructions. Keep it asking for short, spoken answers.",
@@ -57,12 +58,18 @@
           "session_key": "Sent as X-Hermes-Session-Key to scope long-term memory. Leave empty to turn it off.",
           "timeout": "Give up on a Hermes request after this long.",
           "handoff_after": "If Hermes hasn't answered within this many seconds (max 29), say it's working on it and announce the answer on the voice device when ready. 0 waits for the answer instead.",
-          "reset_phrases": "Comma-separated phrases that start a fresh Hermes conversation without asking Hermes, e.g. \"start over\". Leave empty to turn this off."
+          "reset_phrases": "Comma-separated phrases that start a fresh Hermes conversation without asking Hermes, e.g. \"start over\". Leave empty to turn this off.",
+          "idle_reset_minutes": "Start a fresh Hermes session when a conversation has had no activity for this many minutes. 0 turns this off."
         }
       }
     }
   },
   "entity": {
+    "binary_sensor": {
+      "status": {
+        "name": "Status"
+      }
+    },
     "sensor": {
       "active_agents": {
         "name": "Active agents"

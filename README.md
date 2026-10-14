@@ -130,6 +130,7 @@ These are under the integration's **Configure** button.
 | Voice instructions | short, spoken, no markdown | Sent to Hermes as `instructions` on every turn |
 | Model override | *(empty)* | Use a specific model instead of the gateway's default |
 | Start-over phrases | `start over, new conversation, reset conversation` | Saying exactly one of these starts a fresh Hermes conversation without asking Hermes. Clear it to turn this off |
+| New session after idle | 20 min | Start a fresh Hermes session when a conversation has had no activity for this long. `0` turns this off |
 | Memory session key | `homeassistant:assist` | Sent as `X-Hermes-Session-Key` to scope long-term memory. Clear it to turn this off |
 | Hand-off after | 15 s (max 29) | If Hermes hasn't answered by then, say "I'm working on that" and read the answer out on the voice device when it's ready. `0` waits instead |
 | Maximum response time | 600 s | Give up on a Hermes request after this long |
@@ -218,7 +219,7 @@ Agent device:
 | Entity | What it shows |
 |---|---|
 | Connectivity | On while the gateway answers. It turns off when the gateway can't be reached, rather than going unavailable, so you can trigger on it |
-| Problem | On when one of Hermes's own readiness checks fails. The `failing_checks` attribute says which ones and why |
+| Status | On (shown as "Problem") when one of Hermes's own readiness checks fails. The `failing_checks` attribute says which ones and why |
 | Active agents | How many agent turns are running right now |
 | Disconnected platforms | How many of Hermes's chat platforms (Telegram, Discord and so on) aren't connected. Each one's error is an attribute |
 | Version | The Hermes Agent version |

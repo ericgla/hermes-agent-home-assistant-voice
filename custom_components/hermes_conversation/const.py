@@ -12,10 +12,12 @@ CONF_TIMEOUT = "timeout"
 CONF_SESSION_KEY = "session_key"
 CONF_HANDOFF = "handoff_after"
 CONF_RESET_PHRASES = "reset_phrases"
+CONF_IDLE_RESET = "idle_reset_minutes"
 
 DEFAULT_TIMEOUT = 600
 DEFAULT_HANDOFF = 15
 MAX_HANDOFF = 29
+DEFAULT_IDLE_RESET = 20
 DEFAULT_SESSION_KEY = "homeassistant:assist"
 DEFAULT_RESET_PHRASES = "start over, new conversation, reset conversation"
 DEFAULT_PROMPT = (

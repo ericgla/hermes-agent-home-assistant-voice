@@ -726,6 +726,27 @@ async def test_start_over_resets_hermes_conversation(
     assert fresh[1] == fresh[0]
 
 
+async def test_idle_timeout_starts_new_session(
+    hass: HomeAssistant, setup_entry: MockConfigEntry, aioclient_mock: AiohttpClientMocker
+) -> None:
+    aioclient_mock.post(RESPONSES, json=hermes_response("Sure."))
+    clock = [1000.0]
+    with patch(
+        "custom_components.hermes_conversation.conversation.time.monotonic",
+        side_effect=lambda: clock[0],
+    ):
+        first = await _converse(hass, "hello")
+        clock[0] += 19 * 60
+        await _converse(hass, "still there", conversation_id=first.conversation_id)
+        clock[0] += 21 * 60
+        await _converse(hass, "back again", conversation_id=first.conversation_id)
+        await _converse(hass, "and more", conversation_id=first.conversation_id)
+    names = [c[2]["conversation"] for c in posts(aioclient_mock)]
+    assert names[1] == names[0]
+    assert names[2] != names[0]
+    assert names[3] == names[2]
+
+
 async def test_custom_reset_phrases(
     hass: HomeAssistant, setup_entry: MockConfigEntry, aioclient_mock: AiohttpClientMocker
 ) -> None:

@@ -19,7 +19,9 @@ CONNECTIVITY = BinarySensorEntityDescription(
     key="connectivity", device_class=BinarySensorDeviceClass.CONNECTIVITY
 )
 PROBLEM = BinarySensorEntityDescription(
-    key="problem", device_class=BinarySensorDeviceClass.PROBLEM
+    key="problem",
+    translation_key="status",
+    device_class=BinarySensorDeviceClass.PROBLEM,
 )
 
 

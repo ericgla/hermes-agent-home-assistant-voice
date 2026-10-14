@@ -37,9 +37,11 @@ from .const import (
     CONF_MODEL,
     CONF_PROMPT,
     CONF_RESET_PHRASES,
+    CONF_IDLE_RESET,
     CONF_SESSION_KEY,
     CONF_TIMEOUT,
     DEFAULT_HANDOFF,
+    DEFAULT_IDLE_RESET,
     DEFAULT_PROMPT,
     DEFAULT_RESET_PHRASES,
     DEFAULT_TIMEOUT,
@@ -71,6 +73,7 @@ async def async_setup_entry(
     async_add_entities([HermesConversationEntity(entry)])
 
 
+@callback
 def _is_satellite_event(data: EventStateChangedData) -> bool:
     return data["entity_id"].startswith("assist_satellite.")
 
@@ -103,6 +106,8 @@ class HermesConversationEntity(
         self._follow_ups: dict[str, tuple[str, str]] = {}
         # HA conversation_id -> Hermes conversation name, when not the default.
         self._linked: OrderedDict[str, str] = OrderedDict()
+        # Monotonic time of the last turn per Assist conversation.
+        self._last_active: dict[str, float] = {}
         # Satellite entity_id -> monotonic time of its last state change, for timing logs.
         self._satellite_changed: dict[str, float] = {}
 
@@ -264,6 +269,27 @@ class HermesConversationEntity(
 
         # HA keeps conversation_id stable across follow-ups, so by default an
         # Assist conversation maps onto one Hermes session.
+        idle_minutes = float(
+            self.entry.options.get(CONF_IDLE_RESET, DEFAULT_IDLE_RESET)
+        )
+        last_active = self._last_active.get(conversation_id)
+        if (
+            idle_minutes
+            and last_active is not None
+            and time.monotonic() - last_active > idle_minutes * 60
+        ):
+            _LOGGER.debug(
+                "No activity in %s for over %g min; starting a new Hermes session",
+                conversation_id,
+                idle_minutes,
+            )
+            self._link(
+                conversation_id, f"homeassistant-{conversation_id}-{ulid_now()}"
+            )
+        self._last_active[conversation_id] = time.monotonic()
+        while len(self._last_active) > _MAX_LINKED:
+            self._last_active.pop(next(iter(self._last_active)))
+
         name = self._linked.get(conversation_id, f"homeassistant-{conversation_id}")
         if name in self._background:
             # Hermes runs one turn per session at a time; don't queue a new
@@ -358,6 +384,7 @@ class HermesConversationEntity(
             raise
         except HermesError as err:
             return self._error(user_input, chat_log, self._failure_message(err))
+        self._last_active[chat_log.conversation_id] = time.monotonic()
         _LOGGER.debug(
             "[timing] Hermes answered %s in %.2f s (%d chars)",
             hermes_conversation,

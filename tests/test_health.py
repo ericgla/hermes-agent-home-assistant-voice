@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant
 from .common import ENTITY_ID, HEALTH, HEALTH_REPORT, MODELS, URL
 
 CONNECTIVITY = "binary_sensor.hermes_agent_connectivity"
-PROBLEM = "binary_sensor.hermes_agent_problem"
+PROBLEM = "binary_sensor.hermes_agent_status"
 ACTIVE_AGENTS = "sensor.hermes_agent_active_agents"
 DISCONNECTED = "sensor.hermes_agent_disconnected_platforms"
 VERSION = "sensor.hermes_agent_version"
