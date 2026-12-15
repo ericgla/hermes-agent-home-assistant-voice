@@ -49,6 +49,7 @@
           "session_key": "Memory session key",
           "timeout": "Maximum response time",
           "handoff_after": "Hand-off after",
+          "stream": "Stream replies",
           "reset_phrases": "Start-over phrases",
           "idle_reset_minutes": "New session after idle"
         },
@@ -57,7 +58,8 @@
           "model": "Leave empty to use the gateway's default model.",
           "session_key": "Sent as X-Hermes-Session-Key to scope long-term memory. Leave empty to turn it off.",
           "timeout": "Give up on a Hermes request after this long.",
-          "handoff_after": "If Hermes hasn't answered within this many seconds (max 29), say it's working on it and announce the answer on the voice device when ready. 0 waits for the answer instead.",
+          "handoff_after": "If Hermes hasn't started speaking within this many seconds (max 29), say it's working on it and announce the answer on the voice device when ready. 0 waits for the answer instead.",
+          "stream": "Let the voice device start speaking as Hermes writes the reply. Text-to-speech engines that stream (Wyoming Piper does) speak sentence by sentence; others read the full reply as before.",
           "reset_phrases": "Comma-separated phrases that start a fresh Hermes conversation without asking Hermes, e.g. \"start over\". Leave empty to turn this off.",
           "idle_reset_minutes": "Start a fresh Hermes session when a conversation has had no activity for this many minutes. 0 turns this off."
         }

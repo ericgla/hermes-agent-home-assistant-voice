@@ -32,6 +32,7 @@ from .const import (
     CONF_MODEL,
     CONF_PROMPT,
     CONF_RESET_PHRASES,
+    CONF_STREAM,
     CONF_IDLE_RESET,
     CONF_SESSION_KEY,
     CONF_TIMEOUT,
@@ -39,6 +40,7 @@ from .const import (
     DEFAULT_HANDOFF,
     DEFAULT_PROMPT,
     DEFAULT_RESET_PHRASES,
+    DEFAULT_STREAM,
     DEFAULT_IDLE_RESET,
     DEFAULT_SESSION_KEY,
     DEFAULT_TIMEOUT,
@@ -260,6 +262,10 @@ class HermesOptionsFlow(OptionsFlowWithReload):
                         mode=NumberSelectorMode.BOX,
                     )
                 ),
+                vol.Optional(
+                    CONF_STREAM,
+                    default=options.get(CONF_STREAM, DEFAULT_STREAM),
+                ): bool,
                 vol.Required(
                     CONF_TIMEOUT,
                     default=options.get(CONF_TIMEOUT, DEFAULT_TIMEOUT),

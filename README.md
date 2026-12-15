@@ -14,6 +14,10 @@ Hermes can also control Home Assistant, so "turn off the kitchen lights" still w
 
 - Replies are kept to one to three short spoken sentences, and any markdown is stripped
   before text-to-speech reads it.
+- Replies are streamed to the voice device: speech starts as Hermes writes the
+  first sentences, not after the whole answer. Text-to-speech engines that stream
+  (Wyoming Piper does) speak sentence by sentence; others read the full reply as
+  before.
 - Hermes is told which voice device heard you and which area it's in, so "turn off the
   lights" or "next song" means that room.
 - Follow-ups keep their context, and when Hermes asks you something the device keeps
@@ -132,7 +136,8 @@ These are under the integration's **Configure** button.
 | Start-over phrases | `start over, new conversation, reset conversation` | Saying exactly one of these starts a fresh Hermes conversation without asking Hermes. Clear it to turn this off |
 | New session after idle | 20 min | Start a fresh Hermes session when a conversation has had no activity for this long. `0` turns this off |
 | Memory session key | `homeassistant:assist` | Sent as `X-Hermes-Session-Key` to scope long-term memory. Clear it to turn this off |
-| Hand-off after | 15 s (max 29) | If Hermes hasn't answered by then, say "I'm working on that" and read the answer out on the voice device when it's ready. `0` waits instead |
+| Hand-off after | 15 s (max 29) | If Hermes hasn't started speaking by then, say "I'm working on that" and read the rest out on the voice device when it's ready. `0` waits instead |
+| Stream replies | on | Let the voice device start speaking as Hermes writes the reply. Turn off to wait for the whole answer |
 | Maximum response time | 600 s | Give up on a Hermes request after this long |
 
 ### Room and music context
@@ -153,8 +158,9 @@ the mic stayed open for nothing.
 ### Long-running requests
 
 Agent turns that use a lot of tools, like checking email or doing research, can take
-minutes. After the hand-off time the speaker says "I'm working on that…" and goes back to
-idle. When Hermes finishes, the answer is read out on the same device with
+minutes. If Hermes hasn't started speaking by the hand-off time the speaker says
+"I'm working on that…" and goes back to idle. When Hermes finishes, the answer is read
+out on the same device with
 `assist_satellite.announce`. Requests typed in the Home Assistant UI, where there's no
 satellite, get a persistent notification instead. If you ask for something else while a
 request is still running, it goes to a separate Hermes conversation so it isn't stuck
@@ -167,7 +173,7 @@ support starting a conversation get a plain announcement.
 
 Assist cancels a satellite's turn after about 30 seconds, which is why the hand-off can't be
 set higher than 29. If a turn gets cancelled anyway, the request keeps running and the
-answer is still announced, and the integration logs how long the turn lasted.
+rest of the answer is still announced, and the integration logs how long the turn lasted.
 
 ## Automations
 

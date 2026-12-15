@@ -11,11 +11,13 @@ CONF_PROMPT = "prompt"
 CONF_TIMEOUT = "timeout"
 CONF_SESSION_KEY = "session_key"
 CONF_HANDOFF = "handoff_after"
+CONF_STREAM = "stream"
 CONF_RESET_PHRASES = "reset_phrases"
 CONF_IDLE_RESET = "idle_reset_minutes"
 
 DEFAULT_TIMEOUT = 600
 DEFAULT_HANDOFF = 15
+DEFAULT_STREAM = True
 MAX_HANDOFF = 29
 DEFAULT_IDLE_RESET = 20
 DEFAULT_SESSION_KEY = "homeassistant:assist"

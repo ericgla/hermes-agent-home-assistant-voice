@@ -29,12 +29,14 @@ from homeassistant.helpers import (
 )
 from homeassistant.loader import async_get_integration
 
+from custom_components.hermes_conversation.api import HermesError, TextDelta
 from custom_components.hermes_conversation.const import (
     CONF_API_KEY,
     CONF_HANDOFF,
     CONF_MODEL,
     CONF_PROMPT,
     CONF_RESET_PHRASES,
+    CONF_STREAM,
     CONF_SESSION_KEY,
     CONF_TIMEOUT,
     CONF_URL,
@@ -47,14 +49,23 @@ from custom_components.hermes_conversation.const import (
     RESET_MESSAGE,
 )
 
+from custom_components.hermes_conversation.conversation import (
+    _ReplyStream,
+    _SentenceChunker,
+)
+
 from .common import (
     ENTITY_ID,
     HEALTH,
     MODELS,
     RESPONSES,
+    SSE_HEADERS,
     URL,
     hermes_response,
+    hermes_sse,
     posts,
+    sse_delta,
+    sse_frame,
 )
 
 async def _converse(hass: HomeAssistant, text: str, **kwargs):
@@ -246,7 +257,7 @@ async def test_converse_speaks_final_message(
     assert result.response.response_type.value == "action_done"
     assert (
         result.response.speech["plain"]["speech"]
-        == "Done. The kitchen lights are off."
+        == "Done. The kitchen lights are off.\n\n"
     )
     assert result.continue_conversation is False
 
@@ -477,7 +488,7 @@ async def test_request_during_handoff_uses_fresh_hermes_conversation(
     second = await _converse(
         hass, "turn on the lights", conversation_id=first.conversation_id
     )
-    assert second.response.speech["plain"]["speech"] == "Lights on."
+    assert second.response.speech["plain"]["speech"] == "Lights on.\n\n"
 
     name = posts(aioclient_mock)[0][2]["conversation"]
     assert name.startswith(f"homeassistant-{first.conversation_id}-")
@@ -500,7 +511,7 @@ async def test_handoff_disabled_waits(
     await asyncio.sleep(0.1)
     assert not task.done()
     slow.release.set()
-    assert (await task).response.speech["plain"]["speech"] == "Finally."
+    assert (await task).response.speech["plain"]["speech"] == "Finally.\n\n"
 
 
 async def test_migrate_1_1_raises_old_timeout(
@@ -853,3 +864,256 @@ async def test_instructions_without_music_player(
     instructions = posts(aioclient_mock)[0][2]["instructions"]
     assert 'voice device "Garage Voice" in the Garage' in instructions
     assert "For music" not in instructions
+
+
+# --- streaming -------------------------------------------------------------
+
+
+class SlowSSEHermes:
+    """An SSE /v1/responses mock that answers only when released."""
+
+    def __init__(self, *deltas: str, **kwargs) -> None:
+        self.release = asyncio.Event()
+        self.deltas = deltas
+        self.kwargs = kwargs
+
+    async def __call__(self, method, url, data):
+        await self.release.wait()
+        kwargs = self.kwargs or {
+            "text": hermes_sse(*self.deltas),
+            "headers": SSE_HEADERS,
+        }
+        return AiohttpClientMockResponse(method, url, **kwargs)
+
+
+class GatedSSEResponse(AiohttpClientMockResponse):
+    """An SSE response whose tail only arrives once the gate opens."""
+
+    def __init__(self, method, url, head: str, gate: asyncio.Event, tail: str) -> None:
+        super().__init__(method, url, text=head, headers=SSE_HEADERS)
+        self._gate = gate
+        self._tail = tail
+
+    @property
+    def content(self):
+        head = self.response  # already bytes
+        tail = self._tail.encode("utf-8")
+
+        async def stream():
+            yield head
+            await self._gate.wait()
+            if tail:
+                yield tail
+
+        return stream()
+
+
+async def test_streamed_reply_is_spoken_sentence_by_sentence(
+    hass: HomeAssistant, setup_entry: MockConfigEntry, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Markdown is cleaned per sentence; each sentence is a chat log delta."""
+    aioclient_mock.post(
+        RESPONSES,
+        text=hermes_sse("**Done.** The lights are `off`. ", "All set."),
+        headers=SSE_HEADERS,
+    )
+
+    result = await _converse(hass, "turn off the kitchen lights", language="en")
+
+    assert (
+        result.response.speech["plain"]["speech"]
+        == "Done. The lights are off.\n\nAll set.\n\n"
+    )
+    assert result.continue_conversation is False
+
+    _, url, body, headers = posts(aioclient_mock)[0]
+    assert str(url) == RESPONSES
+    assert body["stream"] is True
+    assert body["conversation"] == f"homeassistant-{result.conversation_id}"
+    assert headers["X-Hermes-Session-Key"] == "homeassistant:assist"
+
+
+async def test_streamed_question_keeps_mic_open(
+    hass: HomeAssistant, setup_entry: MockConfigEntry, aioclient_mock: AiohttpClientMocker
+) -> None:
+    aioclient_mock.post(
+        RESPONSES, text=hermes_sse("Which ", "room?"), headers=SSE_HEADERS
+    )
+    result = await _converse(hass, "turn on the lights")
+    assert result.continue_conversation is True
+
+
+async def test_stream_slow_reply_is_handed_off_and_announced(
+    hass: HomeAssistant,
+    handoff_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    announce_calls,
+) -> None:
+    await hass.async_block_till_done()
+    slow = SlowSSEHermes("**3** unread emails.")
+    aioclient_mock.post(RESPONSES, side_effect=slow)
+
+    result = await _converse(hass, "how many unread emails?", satellite_id=SATELLITE)
+
+    assert result.response.speech["plain"]["speech"] == HANDOFF_MESSAGE
+    assert announce_calls == []
+
+    slow.release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert announce_calls[0].data["message"] == "3 unread emails."
+
+
+async def test_stream_cancelled_mid_reply_announces_the_rest(
+    hass: HomeAssistant,
+    setup_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    announce_calls,
+) -> None:
+    """Assist gives up mid-reply: only the unsent part is announced later."""
+    hass.config_entries.async_update_entry(
+        setup_entry, options={**setup_entry.options, CONF_HANDOFF: 10}
+    )
+    await hass.async_block_till_done()
+    gate = asyncio.Event()
+    head = sse_frame("response.created") + sse_delta("First sentence. Second sentence.")
+    tail = sse_delta(" Third one.") + sse_frame("response.completed")
+
+    async def gated(method, url, data):
+        return GatedSSEResponse(method, url, head, gate, tail)
+
+    aioclient_mock.post(RESPONSES, side_effect=gated)
+
+    turn = hass.async_create_task(
+        _converse(hass, "tell me a story", satellite_id=SATELLITE)
+    )
+    await asyncio.sleep(0.05)  # the first sentence reaches the chat log
+    turn.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await turn
+
+    gate.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert announce_calls[0].data["message"] == "Second sentence. Third one."
+
+
+async def test_stream_failed_mid_reply_ends_with_spoken_error(
+    hass: HomeAssistant,
+    setup_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """A run that fails after some text still ends the turn with a spoken error."""
+    aioclient_mock.post(
+        RESPONSES,
+        text=hermes_sse("First sentence.", failed="boom"),
+        headers=SSE_HEADERS,
+    )
+    result = await _converse(hass, "tell me a story")
+    assert (
+        result.response.speech["plain"]["speech"]
+        == "First sentence.\n\nSorry, Hermes had a problem."
+    )
+
+
+async def test_stream_failed_before_any_text(
+    hass: HomeAssistant,
+    setup_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    aioclient_mock.post(
+        RESPONSES, text=hermes_sse(failed="boom"), headers=SSE_HEADERS
+    )
+    result = await _converse(hass, "hello")
+    assert result.response.response_type.value == "error"
+    assert result.response.speech["plain"]["speech"] == "Sorry, Hermes had a problem."
+
+
+async def test_stream_option_off_waits_for_the_whole_reply(
+    hass: HomeAssistant, setup_entry: MockConfigEntry, aioclient_mock: AiohttpClientMocker
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_entry, options={**setup_entry.options, CONF_STREAM: False}
+    )
+    await hass.async_block_till_done()
+    aioclient_mock.post(
+        RESPONSES,
+        json=hermes_response("**Done.** The [kitchen](http://x) lights are `off`."),
+    )
+    result = await _converse(hass, "turn off the kitchen lights")
+    assert (
+        result.response.speech["plain"]["speech"]
+        == "Done. The kitchen lights are off."
+    )
+    assert "stream" not in posts(aioclient_mock)[0][2]
+
+
+def test_chunker_hands_on_whole_clean_sentences() -> None:
+    chunker = _SentenceChunker()
+    assert chunker.feed("**Hello** there, ") == ""
+    assert chunker.feed("world.\n") == "Hello there, world.\n\n"
+    assert chunker.feed("How are you?") == ""
+    assert chunker.flush() == "How are you?\n\n"
+
+
+def test_chunker_holds_text_inside_an_open_code_fence() -> None:
+    chunker = _SentenceChunker()
+    # A sentence before the fence is handed on at once.
+    assert chunker.feed("Done. ```py\nprint(1). ") == "Done.\n\n"
+    # While the fence is open nothing new is spoken, mid-sentence or not.
+    assert chunker.feed("more text. ") == ""
+    # Closing the fence releases its text as one cleaned piece.
+    assert chunker.feed("```\n") != ""
+    assert chunker.flush() == ""
+
+
+async def test_reply_stream_remainder_tracks_spoken_text() -> None:
+    class FakeHermes:
+        async def async_respond_stream(self, **kwargs):
+            yield TextDelta("First sentence. Second ")
+            yield TextDelta("sentence. Third one.")
+
+    stream = _ReplyStream(FakeHermes(), "hi")
+    task = asyncio.create_task(stream.run())
+
+    kind, (sentence, raw_len) = await stream.next()
+    assert kind == "text"
+    assert sentence == "First sentence.\n\n"
+    stream.mark_spoken(raw_len)
+    assert stream.remainder == "Second sentence. Third one."
+
+    kind, (sentence, raw_len) = await stream.next()
+    assert kind == "text"
+    assert sentence == "Second sentence.\n\n"
+    stream.mark_spoken(raw_len)
+    assert stream.remainder == "Third one."
+
+    kind, (_, raw_len) = await stream.next()
+    assert kind == "text"
+    stream.mark_spoken(raw_len)
+    kind, _ = await stream.next()
+    assert kind == "done"
+    assert await task == "First sentence. Second sentence. Third one."
+    assert stream.error is None
+    assert stream.remainder == ""
+
+
+async def test_reply_stream_error_keeps_held_text() -> None:
+    class FailingHermes:
+        async def async_respond_stream(self, **kwargs):
+            yield TextDelta("Partial. Then ")
+            raise HermesError("boom")
+
+    stream = _ReplyStream(FailingHermes(), "hi")
+    task = asyncio.create_task(stream.run())
+
+    kind, (sentence, _) = await stream.next()
+    assert kind == "text"
+    assert sentence == "Partial.\n\n"
+    kind, (sentence, _) = await stream.next()
+    assert kind == "text"
+    assert sentence == "Then\n\n"
+    kind, payload = await stream.next()
+    assert kind == "error"
+    assert isinstance(payload, HermesError)
+    assert await task == "Partial. Then "
+    assert isinstance(stream.error, HermesError)

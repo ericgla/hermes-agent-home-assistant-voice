@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
+from collections.abc import AsyncIterator
 import logging
 import re
 import time
-from typing import Literal
+from typing import Any, Literal
 
 from homeassistant.components import conversation, persistent_notification
 from homeassistant.components.assist_satellite import AssistSatelliteEntityFeature
@@ -31,12 +32,13 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.ulid import ulid_now
 
 from . import HermesConfigEntry
-from .api import HermesAuthError, HermesConnectionError, HermesError
+from .api import HermesAuthError, HermesClient, HermesConnectionError, HermesError, TextDelta
 from .const import (
     CONF_HANDOFF,
     CONF_MODEL,
     CONF_PROMPT,
     CONF_RESET_PHRASES,
+    CONF_STREAM,
     CONF_IDLE_RESET,
     CONF_SESSION_KEY,
     CONF_TIMEOUT,
@@ -44,6 +46,7 @@ from .const import (
     DEFAULT_IDLE_RESET,
     DEFAULT_PROMPT,
     DEFAULT_RESET_PHRASES,
+    DEFAULT_STREAM,
     DEFAULT_TIMEOUT,
     DOMAIN,
     HANDOFF_MESSAGE,
@@ -62,6 +65,117 @@ _MD_SYMBOLS = re.compile(r"(\*\*|__|\*|`+|^#+\s*|^\s*[-*+]\s+|^>\s*)", re.MULTIL
 _QUESTION_ENDINGS = ("?", ";", "？")
 # HA conversations remembered as linked to a different Hermes conversation.
 _MAX_LINKED = 64
+
+
+# Sentence ends and paragraph breaks in a streamed reply. A sentence counts as
+# finished only once something follows it, so "Dr." does not end one; a blank
+# line ends the last sentence of a paragraph.
+_SENTENCE_END = re.compile(r"[.!?](?=\s)|\n\s*\n")
+_CODE_FENCE = "```"
+
+
+class _SentenceChunker:
+    """Hand streamed reply text to TTS in whole, cleaned sentences.
+
+    Streaming TTS (Wyoming Piper) finishes a sentence when the next one starts
+    or at a blank line, so every piece ends with a blank line; without it each
+    sentence waits for the next and speech runs behind the text. Markdown is
+    stripped per sentence. Text inside an open code fence is held back until
+    the fence closes.
+    """
+
+    def __init__(self) -> None:
+        self._buf = ""
+
+    @property
+    def held(self) -> str:
+        """Raw text buffered but not yet handed on."""
+        return self._buf
+
+    def feed(self, text: str) -> str:
+        """Add streamed text; return the sentences ready to be spoken."""
+        self._buf += text
+        searchable = self._buf
+        if self._buf.count(_CODE_FENCE) % 2:
+            # An open code fence: don't cut inside it.
+            searchable = self._buf[: self._buf.rindex(_CODE_FENCE)]
+        cut = 0
+        for match in _SENTENCE_END.finditer(searchable):
+            cut = match.end()
+        if not cut:
+            return ""
+        ready, self._buf = self._buf[:cut], self._buf[cut:].lstrip(" \t")
+        return self._finish(ready)
+
+    def flush(self) -> str:
+        """Return whatever is left."""
+        ready, self._buf = self._buf, ""
+        return self._finish(ready)
+
+    @staticmethod
+    def _finish(text: str) -> str:
+        cleaned = _speakable(text)
+        return f"{cleaned}\n\n" if cleaned else ""
+
+
+class _ReplyStream:
+    """Consumes one Hermes reply stream in the background.
+
+    Sentences are cleaned and queued for the chat log while the raw text is
+    kept, so a turn that is handed off or cancelled can announce whatever was
+    left unsaid. The consumer task outlives the Assist turn.
+    """
+
+    def __init__(self, hermes: HermesClient, text: str, **kwargs: Any) -> None:
+        self._hermes = hermes
+        self._kwargs: dict[str, Any] = {"text": text, **kwargs}
+        self._queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+        self._chunker = _SentenceChunker()
+        self._parts: list[str] = []
+        self._raw_len = 0
+        self._spoken = 0
+        self.error: HermesError | None = None
+        self.task: asyncio.Task[str] | None = None
+
+    @property
+    def spoken(self) -> int:
+        """Raw characters of the reply the chat log has received."""
+        return self._spoken
+
+    @property
+    def remainder(self) -> str:
+        """Raw reply text the chat log has not received."""
+        return "".join(self._parts)[self._spoken :]
+
+    async def next(self) -> tuple[str, Any]:
+        """Wait for the next event: a speakable sentence, the end, or an error."""
+        return await self._queue.get()
+
+    def mark_spoken(self, raw_len: int) -> None:
+        """Record that the chat log got the reply up to this raw position."""
+        self._spoken = raw_len
+
+    async def run(self) -> str:
+        """Consume the whole stream; returns the full raw reply."""
+        try:
+            async for delta in self._hermes.async_respond_stream(**self._kwargs):
+                self._parts.append(delta.text)
+                self._raw_len += len(delta.text)
+                if sentence := self._chunker.feed(delta.text):
+                    self._queue.put_nowait(
+                        ("text", (sentence, self._raw_len - len(self._chunker.held)))
+                    )
+            if sentence := self._chunker.flush():
+                self._queue.put_nowait(("text", (sentence, self._raw_len)))
+        except HermesError as err:
+            self.error = err
+            # Whatever was written but not yet spoken still gets spoken.
+            if sentence := self._chunker.flush():
+                self._queue.put_nowait(("text", (sentence, self._raw_len)))
+            self._queue.put_nowait(("error", err))
+        else:
+            self._queue.put_nowait(("done", None))
+        return "".join(self._parts)
 
 
 async def async_setup_entry(
@@ -115,6 +229,11 @@ class HermesConversationEntity(
     def supported_languages(self) -> list[str] | Literal["*"]:
         """Hermes handles any language its model does."""
         return MATCH_ALL
+
+    @property
+    def supports_streaming(self) -> bool:
+        """Streaming lets Assist start speaking before the whole reply is written."""
+        return bool(self.entry.options.get(CONF_STREAM, DEFAULT_STREAM))
 
     async def async_added_to_hass(self) -> None:
         """Register as an agent when added."""
@@ -348,6 +467,11 @@ class HermesConversationEntity(
             len(instructions),
         )
 
+        if self.supports_streaming:
+            return await self._async_handle_stream(
+                user_input, chat_log, hermes_conversation, instructions, turn_started
+            )
+
         request = self.hass.async_create_background_task(
             self.entry.runtime_data.client.async_respond(
                 user_input.text,
@@ -403,6 +527,139 @@ class HermesConversationEntity(
             time.monotonic() - turn_started,
         )
         return result
+
+    async def _async_handle_stream(
+        self,
+        user_input: conversation.ConversationInput,
+        chat_log: conversation.ChatLog,
+        hermes_conversation: str,
+        instructions: str,
+        turn_started: float,
+    ) -> conversation.ConversationResult:
+        """Stream the reply into the chat log so speech starts as it is written.
+
+        Hand-off works as for a slow non-streaming turn: if Hermes has not
+        started speaking within the hand-off window, the request keeps running
+        and its answer is announced later. A turn cancelled mid-reply
+        announces whatever was left unsaid.
+        """
+        options = self.entry.options
+        stream = _ReplyStream(
+            self.entry.runtime_data.client,
+            user_input.text,
+            conversation=hermes_conversation,
+            instructions=instructions,
+            model=options.get(CONF_MODEL) or None,
+            session_key=options.get(CONF_SESSION_KEY) or None,
+            timeout=float(options.get(CONF_TIMEOUT, DEFAULT_TIMEOUT)),
+        )
+        stream.task = self.hass.async_create_background_task(
+            stream.run(), name=f"{DOMAIN} stream {hermes_conversation}"
+        )
+        try:
+            handoff = float(options.get(CONF_HANDOFF, DEFAULT_HANDOFF))
+            if handoff:
+                try:
+                    kind, payload = await asyncio.wait_for(stream.next(), handoff)
+                except TimeoutError:
+                    _LOGGER.info(
+                        "Hermes still working after %.0f s; handing off %s",
+                        handoff,
+                        hermes_conversation,
+                    )
+                    self._hand_off_stream(stream, user_input, hermes_conversation)
+                    return self._reply(user_input, chat_log, HANDOFF_MESSAGE)
+            else:
+                kind, payload = await stream.next()
+            if kind == "error":
+                return self._error(user_input, chat_log, self._failure_message(payload))
+            if kind != "text":
+                # The stream ended before Hermes said anything.
+                return self._reply(user_input, chat_log, "")
+            _LOGGER.debug(
+                "[timing] Hermes started speaking %s after %.2f s",
+                hermes_conversation,
+                time.monotonic() - turn_started,
+            )
+            async for _content in chat_log.async_add_delta_content_stream(
+                user_input.agent_id, self._drain_stream(stream, kind, payload)
+            ):
+                pass
+        except asyncio.CancelledError:
+            _LOGGER.warning(
+                "Assist cancelled the turn after %.1f s while Hermes was answering; "
+                "the rest of the answer will be announced",
+                time.monotonic() - turn_started,
+            )
+            self._hand_off_stream(stream, user_input, hermes_conversation)
+            raise
+        self._last_active[chat_log.conversation_id] = time.monotonic()
+        result = conversation.async_get_result_from_chat_log(user_input, chat_log)
+        _LOGGER.debug(
+            "[timing] Returning streamed reply to Assist for text-to-speech: "
+            "continue_conversation=%s, %.2f s since text arrived",
+            result.continue_conversation,
+            time.monotonic() - turn_started,
+        )
+        return result
+
+    async def _drain_stream(
+        self, stream: _ReplyStream, kind: str, payload: Any
+    ) -> AsyncIterator[conversation.AssistantContentDeltaDict]:
+        """Hand the reply's sentences to the chat log as deltas."""
+        yield {"role": "assistant"}
+        while True:
+            if kind == "text":
+                sentence, raw_len = payload
+                stream.mark_spoken(raw_len)
+                yield {"content": sentence}
+            elif kind == "error":
+                # The reply stopped mid-sentence: end the turn with the
+                # spoken error instead of silence.
+                yield {"content": self._failure_message(payload)}
+                return
+            else:
+                return
+            kind, payload = await stream.next()
+
+    def _hand_off_stream(
+        self,
+        stream: _ReplyStream,
+        user_input: conversation.ConversationInput,
+        hermes_conversation: str,
+    ) -> None:
+        """Let a streaming request finish in the background and deliver it later."""
+        self._background.add(hermes_conversation)
+        self.hass.async_create_background_task(
+            self._async_announce_stream_when_done(
+                stream, user_input, hermes_conversation
+            ),
+            name=f"{DOMAIN} announce {hermes_conversation}",
+        )
+
+    async def _async_announce_stream_when_done(
+        self,
+        stream: _ReplyStream,
+        user_input: conversation.ConversationInput,
+        hermes_conversation: str,
+    ) -> None:
+        """Wait for a handed-off stream and deliver whatever was not spoken."""
+        try:
+            await stream.task
+            if stream.error is not None:
+                message = self._failure_message(stream.error)
+            elif stream.spoken and not stream.remainder.strip():
+                # The whole reply was spoken before the turn ended.
+                return
+            else:
+                message = (
+                    _speakable(stream.remainder) or "Hermes didn't return an answer."
+                )
+        finally:
+            self._background.discard(hermes_conversation)
+        await self._async_deliver(
+            user_input.satellite_id, message, hermes_conversation
+        )
 
     def _failure_message(self, err: HermesError) -> str:
         """Spoken text for a failed request; ask for a new key if it was rejected."""

@@ -1,5 +1,7 @@
 """Shared constants and payloads for the Hermes tests."""
 
+import json
+
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
 URL = "http://10.0.1.2:8642"
@@ -60,3 +62,27 @@ def hermes_response(text: str) -> dict:
 def posts(aioclient_mock: AiohttpClientMocker) -> list[tuple]:
     """The POST requests made so far."""
     return [c for c in aioclient_mock.mock_calls if c[0] == "POST"]
+
+
+SSE_HEADERS = {"content-type": "text/event-stream"}
+
+
+def sse_frame(event: str, **fields) -> str:
+    """One SSE frame with a JSON payload."""
+    return f"event: {event}\ndata: {json.dumps({'type': event, **fields})}\n\n"
+
+
+def sse_delta(text: str) -> str:
+    """A response.output_text.delta frame carrying part of the answer."""
+    return sse_frame("response.output_text.delta", delta=text)
+
+
+def hermes_sse(*deltas: str, failed: str | None = None) -> str:
+    """A /v1/responses event-stream body carrying the given text deltas."""
+    body = sse_frame("response.created")
+    body += "".join(sse_delta(text) for text in deltas)
+    if failed is not None:
+        body += sse_frame("response.failed", response={"error": failed})
+    else:
+        body += sse_frame("response.completed")
+    return body
