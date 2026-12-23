@@ -6,6 +6,8 @@ DOMAIN = "hermes_conversation"
 
 CONF_URL = "url"
 CONF_API_KEY = "api_key"
+CONF_AUDIO_URL = "audio_url"
+CONF_AUDIO_TOKEN = "audio_token"
 CONF_MODEL = "model"
 CONF_PROMPT = "prompt"
 CONF_TIMEOUT = "timeout"

@@ -33,8 +33,9 @@ Hermes can also control Home Assistant, so "turn off the kitchen lights" still w
   its chat platforms are disconnected.
 
 This doesn't run Hermes for you, and it doesn't replace the rest of the voice pipeline.
-Home Assistant still handles the wake word, speech-to-text and text-to-speech with whatever
-engines you already use.
+Home Assistant still handles the wake word and manages the Assist pipeline. You can use
+any existing STT/TTS engines, or optionally delegate both speech services to Hermes
+through its authenticated web API, without running separate Whisper or Piper containers.
 
 ## Requirements
 
@@ -124,6 +125,49 @@ Hermes starts rejecting the key, Home Assistant will ask you for a new one.
    Hermes. With it off, everything goes to Hermes.
 4. Go to **Settings → Devices & services → ESPHome**, open your voice device, and choose the
    new assistant under **Assistant**.
+
+## Optional: use Hermes for speech recognition and synthesis
+
+The conversation integration continues to work without audio configuration. To enable
+both audio providers, open **Settings → Devices & services → Hermes Agent → Reconfigure**
+and enter the additional fields:
+
+- **Hermes web API URL**: the base URL of the Hermes webapp, not the OpenAI-compatible
+  gateway URL (for example `http://hermes.local:30433`).
+- **Dashboard session token**: the configured `HERMES_DASHBOARD_SESSION_TOKEN`,
+  distinct from `API_SERVER_KEY`. Supply a persistent, randomly generated secret via
+  the webapp container's environment. Keep existing authentication enabled.
+
+Reconfiguration verifies both endpoints with empty requests before saving; no actual
+transcription or synthesis is required. Then choose the Hermes **Speech to text** and
+**Text to speech** entities in your Assist pipeline. Keep Hermes Agent as the
+conversation agent. Clear the audio URL and token fields to disable the audio entities.
+To rotate the token, reconfigure and supply the replacement. Updating the URL requires
+a new token explicitly. Existing conversation settings are preserved.
+
+This uses `POST /api/audio/transcribe` (16 kHz, 16-bit mono PCM is wrapped in WAV) and
+`POST /api/audio/speak` (decoding the returned audio file). Speech recognition waits
+until the utterance ends; synthesis returns a whole file. No realtime streaming is
+implemented here. The exposed pipeline languages are currently English and Greek,
+but the actual transcription language and voice come from the default Hermes profile;
+these endpoints do not expose per-request language/voice selection. Configure Hermes
+accordingly. End-to-end Greek speech requires a suitable multilingual STT/TTS provider.
+
+**Security and privacy:** the dashboard session token grants broader access than just
+audio. Treat it as sensitive, keep the service on a trusted restricted network, and use
+HTTPS if traffic crosses untrusted networks. The client refuses redirects, caps request
+audio and response sizes, and does not log audio, transcript bodies, or tokens. The
+existing conversation client may log text at debug level; avoid enabling its debug
+logging with sensitive conversations. Home Assistant may cache generated TTS files,
+and the Hermes profile may send audio/text to an external speech provider. Wake word
+detection remains the satellite/Home Assistant's responsibility. The wake word is
+not an authentication mechanism; keep privileged agent tools appropriately restricted.
+
+The audio route contract is based on Hermes Agent v1.0.3 (upstream `0d114645`); the
+integration targets Home Assistant 2026.1+ for this audio extension. The upstream
+conversation-only feature has its own existing compatibility requirements. See the
+tests for regression coverage; verify the exact deployed versions in a test instance
+before assigning the audio providers to your main pipeline.
 
 ## Options
 
