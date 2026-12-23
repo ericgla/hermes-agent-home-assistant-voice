@@ -6,7 +6,13 @@
         "description": "Enter the address of the Hermes gateway API server (API_SERVER_ENABLED=true), e.g. http://192.168.1.10:8642, and its API_SERVER_KEY.",
         "data": {
           "url": "API server URL",
-          "api_key": "API key"
+          "api_key": "API key",
+          "audio_url": "Hermes web API URL (optional)",
+          "audio_token": "Dashboard session token (optional)"
+        },
+        "data_description": {
+          "audio_url": "Set to the Hermes webapp base URL to enable speech recognition and synthesis. Leave empty to disable.",
+          "audio_token": "Use HERMES_DASHBOARD_SESSION_TOKEN, not the gateway API key."
         }
       },
       "reconfigure": {
@@ -14,10 +20,14 @@
         "description": "Change the address of the Hermes gateway API server or its API_SERVER_KEY.",
         "data": {
           "url": "API server URL",
-          "api_key": "API key"
+          "api_key": "API key",
+          "audio_url": "Hermes web API URL (optional)",
+          "audio_token": "Dashboard session token (optional)"
         },
         "data_description": {
-          "api_key": "Leave empty to keep the current key."
+          "api_key": "Leave empty to keep the current key.",
+          "audio_url": "Set to the Hermes webapp base URL to enable speech recognition and synthesis. Leave empty to disable.",
+          "audio_token": "Use HERMES_DASHBOARD_SESSION_TOKEN, not the gateway API key. Leave blank to retain the token for the same URL."
         }
       },
       "reauth_confirm": {
@@ -31,7 +41,13 @@
     "error": {
       "cannot_connect": "Could not reach the Hermes API server.",
       "invalid_auth": "Hermes rejected the API key.",
-      "unknown": "Unexpected error."
+      "unknown": "Unexpected error.",
+      "audio_url_required": "Enter the Hermes web API URL or leave the session token blank.",
+      "invalid_audio_url": "Enter a valid HTTP(S) URL without embedded credentials, query, or fragment.",
+      "audio_token_required": "Enter the dashboard session token for this web API URL.",
+      "invalid_audio_token": "Enter a valid dashboard session token.",
+      "invalid_audio_auth": "Hermes rejected the dashboard session token.",
+      "cannot_connect_audio": "Could not validate both Hermes web audio endpoints."
     },
     "abort": {
       "already_configured": "This Hermes server is already configured.",

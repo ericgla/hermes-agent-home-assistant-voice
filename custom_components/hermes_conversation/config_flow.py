@@ -26,8 +26,16 @@ from homeassistant.helpers.selector import (
 )
 
 from .api import HermesAuthError, HermesClient, HermesConnectionError
+from .audio_api import (
+    HermesAudioAuthError,
+    HermesAudioClient,
+    HermesAudioError,
+    normalize_audio_url,
+)
 from .const import (
     CONF_API_KEY,
+    CONF_AUDIO_URL,
+    CONF_AUDIO_TOKEN,
     CONF_HANDOFF,
     CONF_MODEL,
     CONF_PROMPT,
@@ -50,6 +58,15 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+AUDIO_FIELDS = {
+    vol.Optional(CONF_AUDIO_URL): TextSelector(
+        TextSelectorConfig(type=TextSelectorType.URL)
+    ),
+    vol.Optional(CONF_AUDIO_TOKEN): TextSelector(
+        TextSelectorConfig(type=TextSelectorType.PASSWORD)
+    ),
+}
+
 USER_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_URL): TextSelector(
@@ -58,6 +75,7 @@ USER_SCHEMA = vol.Schema(
         vol.Required(CONF_API_KEY): TextSelector(
             TextSelectorConfig(type=TextSelectorType.PASSWORD)
         ),
+        **AUDIO_FIELDS,
     }
 )
 
@@ -71,6 +89,7 @@ RECONFIGURE_SCHEMA = vol.Schema(
         vol.Optional(CONF_API_KEY): TextSelector(
             TextSelectorConfig(type=TextSelectorType.PASSWORD)
         ),
+        **AUDIO_FIELDS,
     }
 )
 
@@ -99,6 +118,8 @@ class HermesConfigFlow(ConfigFlow, domain=DOMAIN):
             self._async_abort_entries_match({CONF_URL: user_input[CONF_URL]})
             errors = await self._async_validate(user_input)
             if not errors:
+                errors = await self._async_validate_audio(user_input)
+            if not errors:
                 return self.async_create_entry(
                     title="Hermes Agent",
                     data=user_input,
@@ -113,7 +134,9 @@ class HermesConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="user",
-            data_schema=self.add_suggested_values_to_schema(USER_SCHEMA, user_input),
+            data_schema=self.add_suggested_values_to_schema(
+                USER_SCHEMA, self._safe_suggestions(user_input)
+            ),
             errors=errors,
         )
 
@@ -131,6 +154,8 @@ class HermesConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._async_abort_entries_match({CONF_URL: user_input[CONF_URL]})
             errors = await self._async_validate(user_input)
             if not errors:
+                errors = await self._async_validate_audio(user_input, entry.data)
+            if not errors:
                 return self.async_update_reload_and_abort(
                     entry, data_updates=user_input
                 )
@@ -138,7 +163,9 @@ class HermesConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=self.add_suggested_values_to_schema(
-                RECONFIGURE_SCHEMA, {CONF_URL: entry.data[CONF_URL]}
+                RECONFIGURE_SCHEMA, self._safe_suggestions(
+                    user_input if user_input is not None else entry.data
+                )
             ),
             errors=errors,
         )
@@ -185,6 +212,51 @@ class HermesConfigFlow(ConfigFlow, domain=DOMAIN):
         except Exception:
             _LOGGER.exception("Unexpected error validating Hermes")
             return {"base": "unknown"}
+        return {}
+
+    @staticmethod
+    def _safe_suggestions(data: Mapping[str, Any] | None) -> dict[str, Any]:
+        """Never put stored or submitted secrets back into the browser form."""
+        return {
+            key: value
+            for key, value in (data or {}).items()
+            if key not in (CONF_API_KEY, CONF_AUDIO_TOKEN)
+        }
+
+    async def _async_validate_audio(
+        self, user_input: dict[str, Any], existing: Mapping[str, Any] | None = None
+    ) -> dict[str, str]:
+        """Validate optional web audio credentials independently of the gateway."""
+        existing = existing or {}
+        raw_url = user_input.pop(CONF_AUDIO_URL, "") or ""
+        token = user_input.pop(CONF_AUDIO_TOKEN, "") or ""
+        if not raw_url.strip():
+            if token:
+                return {CONF_AUDIO_URL: "audio_url_required"}
+            if existing.get(CONF_AUDIO_URL) or existing.get(CONF_AUDIO_TOKEN):
+                # update_reload_and_abort merges data. Explicitly clear old secrets.
+                user_input.update({CONF_AUDIO_URL: "", CONF_AUDIO_TOKEN: ""})
+            return {}
+        try:
+            url = normalize_audio_url(raw_url)
+        except ValueError:
+            user_input[CONF_AUDIO_URL] = raw_url
+            return {CONF_AUDIO_URL: "invalid_audio_url"}
+        user_input[CONF_AUDIO_URL] = url
+        if not token and url == existing.get(CONF_AUDIO_URL):
+            token = existing.get(CONF_AUDIO_TOKEN, "")
+        if not token:
+            return {CONF_AUDIO_TOKEN: "audio_token_required"}
+        try:
+            client = HermesAudioClient(async_get_clientsession(self.hass), url, token)
+            await client.async_validate()
+        except ValueError:
+            return {CONF_AUDIO_TOKEN: "invalid_audio_token"}
+        except HermesAudioAuthError:
+            return {CONF_AUDIO_TOKEN: "invalid_audio_auth"}
+        except HermesAudioError:
+            return {CONF_AUDIO_URL: "cannot_connect_audio"}
+        user_input[CONF_AUDIO_TOKEN] = token
         return {}
 
     @staticmethod

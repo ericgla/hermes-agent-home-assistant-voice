@@ -13,8 +13,11 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
 from .api import HermesAuthError, HermesClient, HermesConnectionError
+from .audio_api import HermesAudioClient
 from .const import (
     CONF_API_KEY,
+    CONF_AUDIO_URL,
+    CONF_AUDIO_TOKEN,
     CONF_HANDOFF,
     CONF_PROMPT,
     CONF_TIMEOUT,
@@ -29,6 +32,7 @@ from .coordinator import HermesHealthCoordinator
 from .services import async_setup_services
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.CONVERSATION, Platform.SENSOR]
+AUDIO_PLATFORMS = [Platform.STT, Platform.TTS]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -39,6 +43,7 @@ class HermesData:
 
     client: HermesClient
     coordinator: HermesHealthCoordinator
+    audio_client: HermesAudioClient | None = None
 
 
 type HermesConfigEntry = ConfigEntry[HermesData]
@@ -67,8 +72,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: HermesConfigEntry) -> bo
     coordinator = HermesHealthCoordinator(hass, entry, client)
     # A failing health check shouldn't keep the conversation agent from loading.
     await coordinator.async_refresh()
-    entry.runtime_data = HermesData(client, coordinator)
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    audio_client = None
+    if entry.data.get(CONF_AUDIO_URL) and entry.data.get(CONF_AUDIO_TOKEN):
+        audio_client = HermesAudioClient(
+            async_get_clientsession(hass),
+            entry.data[CONF_AUDIO_URL],
+            entry.data[CONF_AUDIO_TOKEN],
+        )
+    entry.runtime_data = HermesData(client, coordinator, audio_client)
+    platforms = PLATFORMS + AUDIO_PLATFORMS if audio_client else PLATFORMS
+    await hass.config_entries.async_forward_entry_setups(entry, platforms)
     return True
 
 
@@ -95,4 +108,5 @@ async def async_migrate_entry(hass: HomeAssistant, entry: HermesConfigEntry) -> 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HermesConfigEntry) -> bool:
     """Unload a config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    platforms = PLATFORMS + AUDIO_PLATFORMS if entry.runtime_data.audio_client else PLATFORMS
+    return await hass.config_entries.async_unload_platforms(entry, platforms)
