@@ -13,7 +13,8 @@ Hermes can also control Home Assistant, so "turn off the kitchen lights" still w
 ## Features
 
 - Replies are kept to one to three short spoken sentences, and any markdown is stripped
-  before text-to-speech reads it.
+  before text-to-speech reads it. Code blocks and emoji are left out, web addresses are
+  read as "link", and table rows are read as sentences.
 - Replies are streamed to the voice device: speech starts as Hermes writes the
   first sentences, not after the whole answer. Text-to-speech engines that stream
   (Wyoming Piper does) speak sentence by sentence; others read the full reply as

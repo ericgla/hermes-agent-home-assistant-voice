@@ -52,3 +52,4 @@ ATTR_INSTRUCTIONS = "instructions"
 
 HANDOFF_MESSAGE = "I'm working on that. I'll let you know when it's done."
 RESET_MESSAGE = "Okay, starting a new conversation."
+UNSPEAKABLE_MESSAGE = "I have an answer, but it isn't something I can read aloud."

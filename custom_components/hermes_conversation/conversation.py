@@ -51,13 +51,32 @@ from .const import (
     DOMAIN,
     HANDOFF_MESSAGE,
     RESET_MESSAGE,
+    UNSPEAKABLE_MESSAGE,
 )
 from .entity import hermes_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
 # Markdown that TTS engines would read aloud literally.
-_MD_LINK = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+_CODE_FENCE = "```"
+# An unclosed fence runs to the end of the text.
+_CODE_BLOCK = re.compile(r"```.*?(?:```|\Z)", re.DOTALL)
+# A link or image; its address may contain one level of parentheses.
+_MD_LINK = re.compile(r"!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)")
+_URL = re.compile(
+    r"<?\b(?:https?://|www\.)(?:[^\s<>()\[\]|`]|\([^\s()]*\))+(?<![.,;:!?'\"*_])>?",
+    re.IGNORECASE,
+)
+_EMOJI_CHARS = "\U0001f000-\U0001faff\u2600-\u27bf\u2b00-\u2bff"
+_EMOJI = re.compile(
+    # Joiners and tags only as part of an emoji: some scripts need the joiner.
+    f"[{_EMOJI_CHARS}][{_EMOJI_CHARS}\ufe0f\u200d\U000e0020-\U000e007f]*"
+    "|[\ufe0f\u20e3]"
+)
+_SPACE_BEFORE_PUNCTUATION = re.compile(r"[ \t]+(?=[.,!?;:](?:\s|\Z))")
+_TABLE_ROW = re.compile(r"^[ \t]*\|.*$", re.MULTILINE)
+_TABLE_DIVIDER = re.compile(r"[\s|:-]*-[\s|:-]*")
+_TABLE_CELL_END = re.compile(r"(?<!\\)\|")
 _MD_SYMBOLS = re.compile(r"(\*\*|__|\*|`+|^#+\s*|^\s*[-*+]\s+|^>\s*)", re.MULTILINE)
 
 # Endings Home Assistant treats as a question that keeps the mic open
@@ -71,7 +90,13 @@ _MAX_LINKED = 64
 # finished only once something follows it, so "Dr." does not end one; a blank
 # line ends the last sentence of a paragraph.
 _SENTENCE_END = re.compile(r"[.!?](?=\s)|\n\s*\n")
-_CODE_FENCE = "```"
+# A link whose end has not been streamed yet.
+_OPEN_LINK = re.compile(r"\[[^\]\n]*(?:\](?:\([^)\n]*)?)?\Z")
+
+
+def _mask(match: re.Match[str]) -> str:
+    """Hide a match's sentence ends while keeping the text's length."""
+    return "x" * len(match[0])
 
 
 class _SentenceChunker:
@@ -80,8 +105,8 @@ class _SentenceChunker:
     Streaming TTS (Wyoming Piper) finishes a sentence when the next one starts
     or at a blank line, so every piece ends with a blank line; without it each
     sentence waits for the next and speech runs behind the text. Markdown is
-    stripped per sentence. Text inside an open code fence is held back until
-    the fence closes.
+    stripped per sentence. Code blocks, table rows and links are never split, as
+    half of one could not be recognised and cleaned.
     """
 
     def __init__(self) -> None:
@@ -96,9 +121,11 @@ class _SentenceChunker:
         """Add streamed text; return the sentences ready to be spoken."""
         self._buf += text
         searchable = self._buf
-        if self._buf.count(_CODE_FENCE) % 2:
+        if searchable.count(_CODE_FENCE) % 2:
             # An open code fence: don't cut inside it.
-            searchable = self._buf[: self._buf.rindex(_CODE_FENCE)]
+            searchable = searchable[: searchable.rindex(_CODE_FENCE)]
+        for pattern in (_CODE_BLOCK, _TABLE_ROW, _MD_LINK, _OPEN_LINK):
+            searchable = pattern.sub(_mask, searchable)
         cut = 0
         for match in _SENTENCE_END.finditer(searchable):
             cut = match.end()
@@ -193,10 +220,39 @@ def _is_satellite_event(data: EventStateChangedData) -> bool:
 
 
 def _speakable(text: str) -> str:
-    """Strip markdown so it is not spoken literally."""
+    """Strip what text-to-speech can't read well.
+
+    Code blocks and emoji are dropped, bare URLs become "link", table rows
+    become comma-separated sentences and other markdown keeps only its text.
+    """
+    text = _CODE_BLOCK.sub("\n", text)
     text = _MD_LINK.sub(r"\1", text)
+    text = _URL.sub("link", text)
+    text = _EMOJI.sub("", text)
+    text = _TABLE_ROW.sub(_speakable_row, text)
     text = _MD_SYMBOLS.sub("", text)
-    return re.sub(r"\n{2,}", "\n", text).strip()
+    text = _SPACE_BEFORE_PUNCTUATION.sub("", text)
+    text = re.sub(r"(?<=\S)[ \t]{2,}", " ", text)
+    return re.sub(r"\n\s*\n", "\n", text).strip()
+
+
+def _speakable_row(match: re.Match[str]) -> str:
+    """Turn a markdown table row into a sentence; the divider row into nothing."""
+    row = match[0].strip()
+    if _TABLE_DIVIDER.fullmatch(row):
+        return ""
+    cells = [cell.strip().replace("\\|", "|") for cell in _TABLE_CELL_END.split(row)]
+    sentence = ", ".join(cell for cell in cells if cell)
+    if sentence and sentence[-1] not in ".!?":
+        sentence += "."
+    return sentence
+
+
+def _spoken_reply(text: str) -> str:
+    """What to say for a whole reply, also when nothing in it can be read aloud."""
+    if spoken := _speakable(text):
+        return spoken
+    return UNSPEAKABLE_MESSAGE if text.strip() else "Hermes didn't return an answer."
 
 
 class HermesConversationEntity(
@@ -574,8 +630,8 @@ class HermesConversationEntity(
             if kind == "error":
                 return self._error(user_input, chat_log, self._failure_message(payload))
             if kind != "text":
-                # The stream ended before Hermes said anything.
-                return self._reply(user_input, chat_log, "")
+                # The stream ended without anything that can be spoken.
+                return self._reply(user_input, chat_log, stream.remainder)
             _LOGGER.debug(
                 "[timing] Hermes started speaking %s after %.2f s",
                 hermes_conversation,
@@ -648,13 +704,11 @@ class HermesConversationEntity(
             await stream.task
             if stream.error is not None:
                 message = self._failure_message(stream.error)
-            elif stream.spoken and not stream.remainder.strip():
-                # The whole reply was spoken before the turn ended.
+            elif stream.spoken and not _speakable(stream.remainder):
+                # Everything speakable was spoken before the turn ended.
                 return
             else:
-                message = (
-                    _speakable(stream.remainder) or "Hermes didn't return an answer."
-                )
+                message = _spoken_reply(stream.remainder)
         finally:
             self._background.discard(hermes_conversation)
         await self._async_deliver(
@@ -693,7 +747,7 @@ class HermesConversationEntity(
     ) -> None:
         """Wait for a handed-off request and deliver its answer."""
         try:
-            message = _speakable(await request) or "Hermes didn't return an answer."
+            message = _spoken_reply(await request)
         except HermesError as err:
             message = self._failure_message(err)
         finally:
@@ -765,7 +819,7 @@ class HermesConversationEntity(
         chat_log.async_add_assistant_content_without_tools(
             conversation.AssistantContent(
                 agent_id=user_input.agent_id,
-                content=_speakable(reply) or "Hermes didn't return an answer.",
+                content=_spoken_reply(reply),
             )
         )
         return conversation.async_get_result_from_chat_log(user_input, chat_log)

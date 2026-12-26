@@ -47,11 +47,13 @@ from custom_components.hermes_conversation.const import (
     DOMAIN,
     HANDOFF_MESSAGE,
     RESET_MESSAGE,
+    UNSPEAKABLE_MESSAGE,
 )
 
 from custom_components.hermes_conversation.conversation import (
     _ReplyStream,
     _SentenceChunker,
+    _speakable,
 )
 
 from .common import (
@@ -1061,9 +1063,70 @@ def test_chunker_holds_text_inside_an_open_code_fence() -> None:
     assert chunker.feed("Done. ```py\nprint(1). ") == "Done.\n\n"
     # While the fence is open nothing new is spoken, mid-sentence or not.
     assert chunker.feed("more text. ") == ""
-    # Closing the fence releases its text as one cleaned piece.
-    assert chunker.feed("```\n") != ""
+    # The code is dropped once the fence closes; what follows is spoken.
+    assert chunker.feed("```\n") == ""
+    assert chunker.feed("Then restart. ") == "Then restart.\n\n"
     assert chunker.flush() == ""
+
+
+@pytest.mark.parametrize(
+    ("text", "spoken"),
+    [
+        ("Run this:\n```sh\nls -la. x\n```\nThen restart.", "Run this:\nThen restart."),
+        ("Unclosed:\n```\nrm x", "Unclosed:"),
+        ("See https://example.com/a?b=c.", "See link."),
+        ("See **https://example.com/a_(b)**, or <www.example.com>.", "See link, or link."),
+        ("[Foo](https://x.org/Foo_(bar)) and ![a cat](http://x/c.png).", "Foo and a cat."),
+        ("Done \u2705. Enjoy \U0001f468\u200d\U0001f469\u200d\U0001f467!", "Done. Enjoy!"),
+        ("Step 1\ufe0f\u20e3 is \u2600\ufe0f sunny, 71\u00b0F.", "Step 1 is sunny, 71\u00b0F."),
+        (
+            "| Item | Price |\n|:-----|------:|\n| **Milk** | $2.50 |\n| Eggs | |",
+            "Item, Price.\nMilk, $2.50.\nEggs.",
+        ),
+        ("It costs .5 or 3 | 4.", "It costs .5 or 3 | 4."),
+        # Persian needs its zero-width non-joiner, Hindi its joiner.
+        ("\u0645\u06cc\u200c\u0631\u0648\u0645 \u0915\u094d\u200d\u0937", "\u0645\u06cc\u200c\u0631\u0648\u0645 \u0915\u094d\u200d\u0937"),
+    ],
+)
+def test_speakable(text: str, spoken: str) -> None:
+    assert _speakable(text) == spoken
+
+
+@pytest.mark.parametrize("size", [1, 2, 3, 7, 1000])
+def test_chunker_never_splits_code_tables_or_links(size: int) -> None:
+    """However the reply is cut into deltas, the same text is spoken."""
+    reply = (
+        "Here you go. \U0001f389\n\n```py\nprint('a. b')\n\nx = 1\n```\n\n"
+        "| Name | Note |\n|---|---|\n| Dr. Who | Is it? Yes |\n\n"
+        "Read [What is new? Part 2](https://x.org/a) or https://x.org/b. Bye!"
+    )
+    chunker = _SentenceChunker()
+    pieces = [chunker.feed(reply[i : i + size]) for i in range(0, len(reply), size)]
+    pieces.append(chunker.flush())
+    assert "".join(pieces).split() == (
+        "Here you go. Name, Note. Dr. Who, Is it? Yes. "
+        "Read What is new? Part 2 or link. Bye!"
+    ).split()
+
+
+@pytest.mark.parametrize("stream", [True, False])
+async def test_reply_with_only_code_says_so(
+    hass: HomeAssistant,
+    setup_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    stream: bool,
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_entry, options={**setup_entry.options, CONF_STREAM: stream}
+    )
+    await hass.async_block_till_done()
+    code = "```\nls\n```"
+    if stream:
+        aioclient_mock.post(RESPONSES, text=hermes_sse(code), headers=SSE_HEADERS)
+    else:
+        aioclient_mock.post(RESPONSES, json=hermes_response(code))
+    result = await _converse(hass, "show me the command")
+    assert result.response.speech["plain"]["speech"] == UNSPEAKABLE_MESSAGE
 
 
 async def test_reply_stream_remainder_tracks_spoken_text() -> None:
